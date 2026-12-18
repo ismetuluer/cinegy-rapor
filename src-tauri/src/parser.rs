@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use regex::Regex;
@@ -121,12 +121,34 @@ fn parse_xml_clips(path: &Path) -> Result<Vec<ParsedClip>, String> {
     Ok(clips)
 }
 
-fn resolve_date_and_time(clip: &ParsedClip, name_date_rx: &Regex, time_rx: &Regex) -> (String, i64, i64, String) {
-    let start_time = time_rx
-        .captures(&clip.clip_name)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_default();
+pub fn compute_abs_minutes(year: i64, month: i64, day: i64, subclip_time: &str) -> i64 {
+    let base = NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+    let d = NaiveDate::from_ymd_opt(year as i32, month as u32, day as u32).unwrap_or(base);
+    let days = (d - base).num_days();
+    let parts: Vec<&str> = subclip_time.split(':').collect();
+    let (h, m) = if parts.len() >= 2 {
+        (parts[0].parse::<i64>().unwrap_or(0), parts[1].parse::<i64>().unwrap_or(0))
+    } else {
+        (0, 0)
+    };
+    days * 1440 + h * 60 + m
+}
+
+fn resolve_date_and_time(
+    clip: &ParsedClip,
+    name_date_rx: &Regex,
+    time_rx: &Regex,
+) -> (String, i64, i64, String, i64) {
+    // In Cinegy clip names like "30.01.2026 20:47:17 21:47:17:06.4", the 2nd timestamp is the actual subclip start
+    let all_times: Vec<String> = time_rx
+        .captures_iter(&clip.clip_name)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .collect();
+    let subclip_time = if all_times.len() >= 2 {
+        all_times[1].clone()
+    } else {
+        all_times.first().cloned().unwrap_or_default()
+    };
 
     if !clip.tarih.is_empty() {
         let parts: Vec<&str> = clip.tarih.split('.').collect();
@@ -136,7 +158,8 @@ fn resolve_date_and_time(clip: &ParsedClip, name_date_rx: &Regex, time_rx: &Rege
                 parts[1].parse::<i64>(),
                 parts[2].parse::<i64>(),
             ) {
-                return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, start_time);
+                let abs_m = compute_abs_minutes(y, m, d, &subclip_time);
+                return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, subclip_time, abs_m);
             }
         }
     }
@@ -147,7 +170,8 @@ fn resolve_date_and_time(clip: &ParsedClip, name_date_rx: &Regex, time_rx: &Rege
             caps[2].parse::<i64>(),
             caps[3].parse::<i64>(),
         ) {
-            return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, start_time);
+            let abs_m = compute_abs_minutes(y, m, d, &subclip_time);
+            return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, subclip_time, abs_m);
         }
     }
 
@@ -159,14 +183,14 @@ fn resolve_date_and_time(clip: &ParsedClip, name_date_rx: &Regex, time_rx: &Rege
                 parts[1].parse::<i64>(),
                 parts[2].parse::<i64>(),
             ) {
-                // Cinegy writes DD.MM.YYYY if day > 12, else M.DD.YYYY
                 let (d, m) = if p1 > 12 { (p1, p2) } else { (p2, p1) };
-                return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, start_time);
+                let abs_m = compute_abs_minutes(y, m, d, &subclip_time);
+                return (format!("{:02}.{:02}.{:04}", d, m, y), y, m, subclip_time, abs_m);
             }
         }
     }
 
-    (String::new(), 0, 0, start_time)
+    (String::new(), 0, 0, subclip_time, 0)
 }
 
 fn detect_channel(clip: &ParsedClip, channels: &[ChannelConfig]) -> String {
@@ -208,7 +232,6 @@ fn split_top_and_rundown(desc: &str) -> (&str, &str) {
 }
 
 fn extract_presenter_and_program(top_desc: &str, presenter_rx: &Regex) -> (String, String) {
-    // Take first non-empty line or segment before double-space
     let first_line = top_desc
         .lines()
         .map(|l| l.trim())
@@ -219,8 +242,20 @@ fn extract_presenter_and_program(top_desc: &str, presenter_rx: &Regex) -> (Strin
     if let Some(caps) = presenter_rx.captures(first_seg) {
         let presenter = caps[1].trim().to_string();
         let mut program = caps[2].trim().to_string();
-        // Clean trailing guest/reporter tags if merged onto line 1
-        for stop in ["TAKVİM GAZETESİ", "GAZETECİ", "AKADEMİSYEN", "PROF.", "DOÇ.", "DR.", "EMEKLİ", "STRATEJİST", "A HABER"] {
+        for stop in [
+            "TAKVİM GAZETESİ",
+            "GAZETECİ",
+            "AKADEMİSYEN",
+            "PROF.",
+            "DOÇ.",
+            "DR.",
+            "EMEKLİ",
+            "STRATEJİST",
+            "A HABER",
+            "ULUSLARARASI",
+            "ASKERİ",
+            "TERÖR",
+        ] {
             if let Some(pos) = program.find(stop) {
                 program = program[..pos].trim().to_string();
             }
@@ -233,7 +268,6 @@ fn extract_presenter_and_program(top_desc: &str, presenter_rx: &Regex) -> (Strin
 }
 
 fn clean_person_name(raw: &str) -> String {
-    // Strip known institutional/title prefixes so person names stay crisp
     let prefixes = [
         "A HABER WASHINGTON MUHABİRİ ",
         "A HABER MUHABİRİ ",
@@ -252,22 +286,22 @@ fn clean_person_name(raw: &str) -> String {
         "DEPREM UZMANI ",
         "KARDİYOLOJİ UZMANI ",
         "ARAMA KURTARMA UZMANI ",
+        "EMEKLİ İSTİHBARAT ALBAY ",
         "EMEKLİ HAVA PİLOT TUĞGENERAL ",
         "EMEKLİ TUĞGENERAL ",
         "EMEKLİ PİLOT ",
         "AVUKAT ",
+        "SİMULTANE TERCÜMAN ",
+        "SİMULTANE ",
     ];
 
     let mut s = raw.trim().trim_start_matches(['-', '/', ':', ',', '.', ' ']).to_string();
-    // If double-space separated (single-line Cinegy export), take the last segment before the role hyphen
     if let Some(last) = s.rsplit("  ").next() {
         s = last.trim().to_string();
     }
-    // Strip leading time like "14:04 "
     if s.len() > 6 && s.chars().nth(2) == Some(':') && s.chars().nth(5) == Some(' ') {
         s = s[6..].trim().to_string();
     }
-    // Strip known prefixes iteratively
     let mut changed = true;
     while changed {
         changed = false;
@@ -278,7 +312,6 @@ fn clean_person_name(raw: &str) -> String {
             }
         }
     }
-    // Normalize common typo seen in real XMLs
     if s == "GŞİN KİŞİYEV" {
         s = "AGŞİN KİŞİYEV".to_string();
     }
@@ -291,7 +324,6 @@ fn extract_appearances(
     mk_rx: &Regex,
 ) -> Vec<ParsedAppearance> {
     let mut results = Vec::new();
-    // Normalize newlines to double-space so both multi-line and single-line descriptions parse uniformly
     let normalized = top_desc.replace('\r', "\n");
 
     for block in normalized.split('\n') {
@@ -299,7 +331,6 @@ fn extract_appearances(
         if trimmed.is_empty() {
             continue;
         }
-        // Further split on 2+ spaces since Cinegy often flattens paragraphs into double-spaces
         for seg in trimmed.split("  ") {
             let seg = seg.trim();
             if seg.is_empty() {
@@ -315,7 +346,6 @@ fn extract_appearances(
                 if person_name.len() < 3 || person_name.len() > 55 {
                     continue;
                 }
-                // Skip program headers accidentally captured before hyphen
                 if person_name.contains(" İLE ") {
                     continue;
                 }
@@ -330,14 +360,17 @@ fn extract_appearances(
                     _ => raw_role,
                 };
 
-                // Extract short location token (first 1-2 uppercase words like İRAN/TAHRAN, KONYA, ABD)
                 let location = trailing
                     .split_whitespace()
                     .next()
                     .unwrap_or("")
                     .trim_matches(['-', ',', '.', ':'])
                     .to_string();
-                let snippet = trailing.chars().take(120).collect::<String>();
+                let mut snippet = trailing.chars().take(120).collect::<String>();
+                // Preserve SİMULTANE marker if it was in raw_name so auto-group can detect it
+                if raw_name.to_uppercase().contains("SİMULTANE") && !snippet.to_uppercase().contains("SİMULTANE") {
+                    snippet = format!("SİMULTANE {}", snippet).trim().to_string();
+                }
 
                 results.push(ParsedAppearance {
                     person_name,
@@ -427,7 +460,8 @@ pub fn import_xml_paths(
                 clip.clip_name.clone()
             };
 
-            let (date_str, year, month, start_time) = resolve_date_and_time(&clip, &name_date_rx, &time_rx);
+            let (date_str, year, month, start_time, abs_minutes) =
+                resolve_date_and_time(&clip, &name_date_rx, &time_rx);
             let channel = detect_channel(&clip, &channels);
             let camera_code = cam_rx
                 .captures(&clip.clip_name.to_uppercase())
@@ -451,9 +485,9 @@ pub fn import_xml_paths(
                 .execute(
                     "INSERT OR IGNORE INTO clips (
                         unique_key, archive_id, clip_name, channel, turu, copyright,
-                        date_str, year, month, start_time, duration_sec, presenter,
+                        date_str, year, month, start_time, abs_minutes, duration_sec, presenter,
                         program_name, camera_code, owner, raw_description, rundown_text
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     params![
                         unique_key,
                         archive_id,
@@ -465,6 +499,7 @@ pub fn import_xml_paths(
                         year,
                         month,
                         start_time,
+                        abs_minutes,
                         duration_sec,
                         presenter,
                         program_name,

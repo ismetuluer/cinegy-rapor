@@ -5,6 +5,7 @@ export interface ChannelConfig {
   desc_text: string;
   active: boolean;
   color: string;
+  logo_data: string;
 }
 
 export interface CameraEntry {
@@ -22,6 +23,13 @@ export interface PersonGroup {
   members: string[];
 }
 
+export interface GroupSuggestion {
+  group_name: string;
+  color: string;
+  reason: string;
+  members: string[];
+}
+
 export interface ArchivePack {
   id: number;
   name: string;
@@ -31,12 +39,39 @@ export interface ArchivePack {
   active: boolean;
 }
 
+export interface DashboardWidget {
+  id: string;
+  kind: 'area' | 'bar' | 'heatmap' | 'donut' | 'top5';
+  title: string;
+  span: 'wide' | 'half' | 'narrow';
+}
+
+export interface ReportColumnsConfig {
+  summary_location: boolean;
+  summary_groups: boolean;
+  detail_date: boolean;
+  detail_channel: boolean;
+  detail_presenter: boolean;
+  detail_program: boolean;
+  detail_person: boolean;
+  detail_role: boolean;
+  detail_location: boolean;
+  detail_snippet: boolean;
+  detail_clip_time: boolean;
+  detail_clip_duration: boolean;
+}
+
 export interface AppSettings {
   hide_field_feeds: boolean;
   include_detail_sheet: boolean;
+  merge_consecutive_sessions: boolean;
+  session_gap_minutes: number;
   default_year: string;
   theme: string;
   db_path: string;
+  visible_summary_cards: string[];
+  dashboard_widgets: DashboardWidget[];
+  report_columns: ReportColumnsConfig;
 }
 
 export interface ImportResult {
@@ -47,6 +82,11 @@ export interface ImportResult {
   clips_skipped_duplicate: number;
   appearances_added: number;
   cameras_detected: number;
+}
+
+export interface BulkPhotoResult {
+  matched: number;
+  total_files: number;
 }
 
 export interface CategoryCount {
@@ -62,6 +102,7 @@ export interface PersonSummary {
   counts: number[];
   total: number;
   groups: string[];
+  photo_data: string;
 }
 
 export interface ProgramSummary {
@@ -81,6 +122,7 @@ export interface DashboardQuery {
   group_id: number | null;
   search: string;
   hide_field_feeds: boolean;
+  merge_consecutive_sessions: boolean;
 }
 
 export interface DashboardResponse {
@@ -118,6 +160,7 @@ export interface PersonDetailResponse {
   counts: number[];
   total: number;
   clips: ClipRecord[];
+  photo_data: string;
 }
 
 export interface DatabaseQuery {
@@ -129,8 +172,11 @@ export interface DatabaseQuery {
 
 export interface ExportRequest {
   output_path: string;
+  format: 'xlsx' | 'docx';
+  report_title: string;
   query: DashboardQuery;
   person_filter: string | null;
   include_detail: boolean;
   include_programs: boolean;
+  columns: ReportColumnsConfig;
 }

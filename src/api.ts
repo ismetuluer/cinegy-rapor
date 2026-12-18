@@ -3,6 +3,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import type {
   AppSettings,
   ArchivePack,
+  BulkPhotoResult,
   CameraEntry,
   ChannelConfig,
   ClipRecord,
@@ -10,6 +11,7 @@ import type {
   DashboardResponse,
   DatabaseQuery,
   ExportRequest,
+  GroupSuggestion,
   ImportResult,
   PersonDetailResponse,
   PersonGroup,
@@ -34,8 +36,15 @@ export const api = {
   listChannels: () => invoke<ChannelConfig[]>('cmd_list_channels'),
   addChannel: (name: string, pattern: string, descText: string) =>
     invoke<ChannelConfig>('cmd_add_channel', { name, pattern, descText }),
+  setChannelLogo: (channelId: number, imagePath: string) =>
+    invoke<string>('cmd_set_channel_logo', { channelId, imagePath }),
   toggleChannel: (id: number) => invoke<void>('cmd_toggle_channel', { id }),
   deleteChannel: (id: number) => invoke<void>('cmd_delete_channel', { id }),
+
+  setPersonPhoto: (personName: string, imagePath: string) =>
+    invoke<string>('cmd_set_person_photo', { personName, imagePath }),
+  importPhotoFolder: (folderPath: string) =>
+    invoke<BulkPhotoResult>('cmd_import_photo_folder', { folderPath }),
 
   listCameras: () => invoke<CameraEntry[]>('cmd_list_cameras'),
   addCamera: (code: string, label: string) => invoke<CameraEntry>('cmd_add_camera', { code, label }),
@@ -44,6 +53,9 @@ export const api = {
   deleteCamera: (code: string) => invoke<void>('cmd_delete_camera', { code }),
 
   listGroups: () => invoke<PersonGroup[]>('cmd_list_groups'),
+  suggestGroups: () => invoke<GroupSuggestion[]>('cmd_suggest_groups'),
+  applyGroupSuggestion: (groupName: string, color: string, members: string[]) =>
+    invoke<PersonGroup>('cmd_apply_group_suggestion', { groupName, color, members }),
   createGroup: (name: string, color: string) => invoke<PersonGroup>('cmd_create_group', { name, color }),
   deleteGroup: (id: number) => invoke<void>('cmd_delete_group', { id }),
   toggleGroupMember: (groupId: number, personName: string) =>
@@ -54,7 +66,7 @@ export const api = {
   toggleArchive: (id: number) => invoke<void>('cmd_toggle_archive', { id }),
   deleteArchive: (id: number) => invoke<void>('cmd_delete_archive', { id }),
 
-  exportExcel: (req: ExportRequest) => invoke<string>('cmd_export_excel', { req }),
+  exportReport: (req: ExportRequest) => invoke<string>('cmd_export_report', { req }),
   backupDatabase: (destPath: string) => invoke<string>('cmd_backup_database', { destPath }),
   restoreDatabase: (srcPath: string) => invoke<void>('cmd_restore_database', { srcPath }),
 
@@ -67,16 +79,29 @@ export const api = {
     return Array.isArray(res) ? res : [res];
   },
 
-  pickXmlFolder: async (): Promise<string[]> => {
+  pickFolder: async (): Promise<string | null> => {
     const res = await open({ directory: true, multiple: false });
-    if (!res) return [];
-    return Array.isArray(res) ? res : [res];
+    if (!res) return null;
+    return Array.isArray(res) ? res[0] : res;
   },
 
-  pickExcelSavePath: async (defaultName: string): Promise<string | null> => {
+  pickImageFile: async (): Promise<string | null> => {
+    const res = await open({
+      multiple: false,
+      filters: [{ name: 'Görsel Dosyası', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    if (!res) return null;
+    return Array.isArray(res) ? res[0] : res;
+  },
+
+  pickSavePath: async (defaultName: string, format: 'xlsx' | 'docx'): Promise<string | null> => {
+    const filter =
+      format === 'docx'
+        ? { name: 'Word Belgesi', extensions: ['docx'] }
+        : { name: 'Excel Çalışma Kitabı', extensions: ['xlsx'] };
     const res = await save({
       defaultPath: defaultName,
-      filters: [{ name: 'Excel Çalışma Kitabı', extensions: ['xlsx'] }],
+      filters: [filter],
     });
     return res ?? null;
   },

@@ -5,11 +5,25 @@
   box-sizing: border-box;
 }
 
+/* Native Desktop Feel: prevent accidental web-like text selection on UI chrome */
+html,
 body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow-x: hidden;
+}
+
+input,
+textarea,
+select,
+td,
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .tabular {
@@ -25,6 +39,9 @@ body {
   --ink-1: #1d1d1f;
   --ink-2: #515154;
   --ink-3: #86868b;
+  --glass-bg: rgba(255, 255, 255, 0.84);
+  --glass-border: rgba(0, 0, 0, 0.09);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --blue: #0071e3;
   --blue-bg: rgba(0, 113, 227, 0.10);
   --red: #e03131;
@@ -49,6 +66,9 @@ body {
   --ink-1: #f5f5f7;
   --ink-2: #a1a1a6;
   --ink-3: #787880;
+  --glass-bg: rgba(28, 28, 32, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --blue: #2997ff;
   --blue-bg: rgba(41, 151, 255, 0.15);
   --red: #ff5c5c;
@@ -81,6 +101,15 @@ body {
   border: 1px solid var(--hair);
 }
 
+/* Proper Theme-Synced Liquid Glass Chrome (Fixes Light/Dark Mismatch) */
+.glass-chrome {
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
 .b-hair {
   border-color: var(--hair);
 }
@@ -89,7 +118,7 @@ body {
 .c-2 { color: var(--ink-2); }
 .c-3 { color: var(--ink-3); }
 
-/* Friendly Turkish Tooltips */
+/* Smart Position-Aware Turkish Tooltips (Never Clip at Top or Right Edge!) */
 [data-tip] {
   position: relative;
 }
@@ -107,19 +136,41 @@ body {
   padding: 7px 11px;
   border-radius: 10px;
   width: max-content;
-  max-width: 240px;
+  max-width: 230px;
   white-space: normal;
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 0.14s ease, transform 0.14s ease;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
-  z-index: 80;
+  z-index: 90;
 }
 [data-tip]:hover::after,
 [data-tip]:focus-visible::after {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* Top bar tooltips open DOWNWARD so they never clip at window top */
+[data-tip-pos="bottom"]::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+  transform: translateX(-50%) translateY(-4px);
+}
+[data-tip-pos="bottom"]:hover::after,
+[data-tip-pos="bottom"]:focus-visible::after {
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Right-edge buttons align tooltip right so it never clips on window right edge */
+[data-tip-align="right"]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-4px);
+}
+[data-tip-align="right"]:hover::after,
+[data-tip-align="right"]:focus-visible::after {
+  transform: translateY(0);
 }
 
 .scroll-clean::-webkit-scrollbar {
@@ -129,4 +180,19 @@ body {
 .scroll-clean::-webkit-scrollbar-thumb {
   background: rgba(128, 128, 136, 0.3);
   border-radius: 3px;
+}
+
+/* Print-to-PDF Executive Visual Report Styles */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body,
+  .app-canvas {
+    background: #ffffff !important;
+    color: #1d1d1f !important;
+  }
+  .print-only {
+    display: block !important;
+  }
 }

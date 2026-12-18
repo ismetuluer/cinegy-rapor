@@ -1,6 +1,6 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { Glass, SegmentedControl, Switch, Spinner } from 'glisse';
+import { Switch, Spinner } from 'glisse';
 import {
   Radio,
   Users,
@@ -10,7 +10,7 @@ import {
   Tv,
   FolderOpen,
   Upload,
-  FileSpreadsheet,
+  FileBarChart,
   Settings,
   Database,
   ChevronLeft,
@@ -25,9 +25,18 @@ import {
   Sun,
   Moon,
   Plus,
+  Sparkles,
+  SlidersHorizontal,
+  ImagePlus,
+  ArrowLeft,
+  ArrowRight,
+  X,
+  Keyboard,
+  Printer,
 } from 'lucide-react';
 import { api } from './api';
 import { InteractiveChart, MONTHS, MONTHS_SHORT, type ChartKind } from './components/Charts';
+import { ReportModal, type ReportFormat } from './components/ReportModal';
 import type {
   AppSettings,
   ArchivePack,
@@ -36,54 +45,78 @@ import type {
   ClipRecord,
   DashboardQuery,
   DashboardResponse,
+  DashboardWidget,
+  GroupSuggestion,
   PersonDetailResponse,
   PersonGroup,
+  ReportColumnsConfig,
 } from './types';
 
-type Screen = 'wizard' | 'home' | 'detail' | 'groups' | 'database' | 'settings';
-type SettingsTab = 'kanallar' | 'kameralar' | 'excel' | 'yedek';
+type Screen = 'wizard' | 'home' | 'detail' | 'groups' | 'database' | 'settings' | 'pdf_preview';
+type SettingsTab = 'kanallar' | 'kameralar' | 'rapor' | 'medya' | 'yedek';
+
+const ALL_CATEGORY_IDS = ['canli', 'sunucu', 'konuk', 'roportaj', 'telefon', 'mk'] as const;
 
 const CATEGORY_META: Record<
   string,
-  { title: string; sub: string; color: string; icon: React.ReactNode }
+  { title: string; slug: string; sub: string; color: string; icon: React.ReactNode }
 > = {
   canli: {
     title: 'Canlı Bağlantılar',
+    slug: 'Canli_Baglantilar',
     sub: 'Yayın içi canlı muhabir bağlantıları',
     color: 'red',
     icon: <Radio className="w-5 h-5" strokeWidth={1.75} />,
   },
   sunucu: {
     title: 'Sunucu & Programlar',
-    sub: 'Sunucu adı, program ve yayın süresi',
+    slug: 'Sunucu_ve_Programlar',
+    sub: 'Sunucu adı ve program yayın sayıları',
     color: 'indigo',
     icon: <Tv className="w-5 h-5" strokeWidth={1.75} />,
   },
   konuk: {
     title: 'Stüdyo Konukları',
+    slug: 'Studyo_Konuklari',
     sub: 'Stüdyo ve canlı bağlantı konukları',
     color: 'amber',
     icon: <Users className="w-5 h-5" strokeWidth={1.75} />,
   },
   roportaj: {
     title: 'Yakın Plan Röportaj',
+    slug: 'Yakin_Plan_Roportaj',
     sub: 'Saha ve özel röportaj kayıtları',
     color: 'blue',
     icon: <Mic className="w-5 h-5" strokeWidth={1.75} />,
   },
   telefon: {
     title: 'Telefon Bağlantısı',
+    slug: 'Telefon_Baglantisi',
     sub: 'Son dakika canlı telefon yayınları',
     color: 'green',
     icon: <Phone className="w-5 h-5" strokeWidth={1.75} />,
   },
   mk: {
     title: 'Muhabir & Kameraman',
+    slug: 'Muhabir_ve_Kameraman',
     sub: 'M-Muhabir ve K-Kameraman kişi dökümü',
     color: 'teal',
     icon: <Camera className="w-5 h-5" strokeWidth={1.75} />,
   },
 };
+
+function sanitizeSlug(s: string): string {
+  return s
+    .replace(/[İI]/g, 'I')
+    .replace(/ı/g, 'i')
+    .replace(/[Ğğ]/g, 'g')
+    .replace(/[Üü]/g, 'u')
+    .replace(/[Şş]/g, 's')
+    .replace(/[Öö]/g, 'o')
+    .replace(/[Çç]/g, 'c')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
 
 function IconBadge({
   color,
@@ -110,6 +143,28 @@ function IconBadge({
   );
 }
 
+function PersonAvatar({
+  photoData,
+  color,
+  size = 'md',
+  fallback,
+}: {
+  photoData?: string;
+  color: string;
+  size?: 'md' | 'lg';
+  fallback: React.ReactNode;
+}) {
+  if (photoData) {
+    const dim = size === 'lg' ? 'w-14 h-14 rounded-2xl' : 'w-11 h-11 rounded-xl';
+    return <img src={photoData} alt="" className={`${dim} object-cover shrink-0 border b-hair`} />;
+  }
+  return (
+    <IconBadge color={color} size={size}>
+      {fallback}
+    </IconBadge>
+  );
+}
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>('wizard');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('kanallar');
@@ -117,22 +172,29 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [editHomeMode, setEditHomeMode] = useState(false);
+
+  // Report Studio Modal state
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportPersonFilter, setReportPersonFilter] = useState<string | null>(null);
+  const [pdfTitle, setPdfTitle] = useState('');
 
   // Persisted data
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
   const [cameras, setCameras] = useState<CameraEntry[]>([]);
   const [groups, setGroups] = useState<PersonGroup[]>([]);
+  const [suggestions, setSuggestions] = useState<GroupSuggestion[]>([]);
   const [archives, setArchives] = useState<ArchivePack[]>([]);
   const [knownPeople, setKnownPeople] = useState<[string, string, number][]>([]);
 
   // Live Home Filters
   const [category, setCategory] = useState('canli');
-  const [chartType, setChartType] = useState<ChartKind>('area');
   const [selectedYear, setSelectedYear] = useState('2026');
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Query results
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
@@ -153,8 +215,59 @@ export default function App() {
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((cur) => (cur === msg ? '' : cur)), 2800);
+    setTimeout(() => setToastMsg((cur) => (cur === msg ? '' : cur)), 3000);
   }, []);
+
+  // Sync theme to document root for Glisse components
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  }, [dark]);
+
+  // Native Desktop Keyboard Shortcuts & Suppress Browser Ctrl+A / Context Menu
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !inField) {
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setScreen('home');
+        setTimeout(() => searchInputRef.current?.focus(), 40);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        setScreen('wizard');
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        setReportPersonFilter(null);
+        setReportModalOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setScreen('settings');
+      } else if (e.key === 'Escape') {
+        setChannelMenuOpen(false);
+        setReportModalOpen(false);
+        if (screen === 'detail' || screen === 'pdf_preview') setScreen('home');
+      }
+    };
+    const onContext = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'TD';
+      if (!inField) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('contextmenu', onContext);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('contextmenu', onContext);
+    };
+  }, [screen]);
 
   const buildQuery = useCallback((): DashboardQuery => {
     const activeChannels = channels.filter((c) => c.active).map((c) => c.name);
@@ -165,15 +278,17 @@ export default function App() {
       group_id: selectedGroupId,
       search,
       hide_field_feeds: settings?.hide_field_feeds ?? true,
+      merge_consecutive_sessions: settings?.merge_consecutive_sessions ?? true,
     };
   }, [category, channels, selectedYear, selectedGroupId, search, settings]);
 
   const loadMetadata = useCallback(async () => {
-    const [st, ch, cam, grp, arc, people] = await Promise.all([
+    const [st, ch, cam, grp, sug, arc, people] = await Promise.all([
       api.getSettings(),
       api.listChannels(),
       api.listCameras(),
       api.listGroups(),
+      api.suggestGroups(),
       api.listArchives(),
       api.listKnownPeople(),
     ]);
@@ -183,6 +298,7 @@ export default function App() {
     setChannels(ch);
     setCameras(cam);
     setGroups(grp);
+    setSuggestions(sug);
     setArchives(arc);
     setKnownPeople(people);
     if (grp.length > 0) {
@@ -230,7 +346,7 @@ export default function App() {
         const res = await api.importXmls(paths);
         await loadMetadata();
         notify(
-          `${res.files_processed} XML işlendi: ${res.clips_added} yeni klip, ${res.clips_skipped_duplicate} tekrar atlandı`
+          `${res.files_processed} XML aktarıldı: ${res.clips_added} yeni klip, ${res.clips_skipped_duplicate} tekrar atlandı`
         );
         setScreen('home');
       } catch (e) {
@@ -242,7 +358,6 @@ export default function App() {
     [loadMetadata, notify]
   );
 
-  // Native Tauri Drag & Drop listener
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
@@ -254,9 +369,7 @@ export default function App() {
         } else if (event.payload.type === 'drop') {
           setDragOver(false);
           const paths = event.payload.paths || [];
-          if (paths.length > 0) {
-            handleImportPaths(paths);
-          }
+          if (paths.length > 0) handleImportPaths(paths);
         }
       })
       .then((fn) => {
@@ -281,27 +394,101 @@ export default function App() {
     }
   };
 
-  const handleExportExcel = async (personName: string | null = null) => {
-    const defaultFile = personName
-      ? `${personName.replace(/\s+/g, '_')}_${selectedYear}.xlsx`
-      : `Cinegy_Rapor_${selectedYear}.xlsx`;
-    const savePath = await api.pickExcelSavePath(defaultFile);
+  // Dynamic context-aware report filename & title builder
+  const buildReportMeta = (personFilter: string | null) => {
+    const activeChs = channels.filter((c) => c.active);
+    const chPart = activeChs.length === 1 ? activeChs[0].name : activeChs.length > 1 ? 'Coklu_Kanal' : 'Tum_Kanallar';
+    const catMeta = CATEGORY_META[category] ?? { title: 'Yayın Raporu', slug: 'Yayin_Raporu' };
+    const grp = groups.find((g) => g.id === selectedGroupId);
+
+    const slugParts = [sanitizeSlug(chPart)];
+    const titleParts = [activeChs.length === 1 ? activeChs[0].name : 'Yayın'];
+
+    if (personFilter) {
+      slugParts.push(sanitizeSlug(personFilter));
+      titleParts.push(personFilter);
+    } else if (grp) {
+      slugParts.push(sanitizeSlug(grp.name));
+      titleParts.push(grp.name);
+    }
+    slugParts.push(catMeta.slug);
+    titleParts.push(catMeta.title);
+    slugParts.push(sanitizeSlug(selectedYear));
+    titleParts.push(selectedYear);
+
+    return {
+      filenameBase: slugParts.filter(Boolean).join('_'),
+      title: titleParts.join(' - '),
+    };
+  };
+
+  const handleRunExport = async (
+    format: ReportFormat,
+    filenameBase: string,
+    title: string,
+    includeDetail: boolean
+  ) => {
+    setReportModalOpen(false);
+    if (format === 'pdf') {
+      setPdfTitle(title);
+      setScreen('pdf_preview');
+      return;
+    }
+    const ext = format === 'docx' ? 'docx' : 'xlsx';
+    const savePath = await api.pickSavePath(`${filenameBase}.${ext}`, format);
     if (!savePath) return;
     setBusy(true);
     try {
-      await api.exportExcel({
+      await api.exportReport({
         output_path: savePath,
+        format,
+        report_title: title,
         query: buildQuery(),
-        person_filter: personName,
-        include_detail: settings?.include_detail_sheet ?? true,
+        person_filter: reportPersonFilter,
+        include_detail: includeDetail,
         include_programs: category === 'sunucu',
+        columns: settings?.report_columns ?? {
+          summary_location: true,
+          summary_groups: true,
+          detail_date: true,
+          detail_channel: true,
+          detail_presenter: true,
+          detail_program: true,
+          detail_person: true,
+          detail_role: true,
+          detail_location: true,
+          detail_snippet: true,
+          detail_clip_time: false,
+          detail_clip_duration: false,
+        },
       });
-      notify('Excel raporu başarıyla kaydedildi');
+      notify(`${format === 'docx' ? 'Word' : 'Excel'} raporu kaydedildi`);
     } catch (e) {
-      notify(`Excel hatası: ${String(e)}`);
+      notify(`Rapor hatası: ${String(e)}`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const saveSummaryCards = async (cards: string[]) => {
+    if (!settings) return;
+    const next = { ...settings, visible_summary_cards: cards };
+    setSettings(next);
+    await api.updateSetting('visible_summary_cards', JSON.stringify(cards));
+  };
+
+  const saveWidgets = async (widgets: DashboardWidget[]) => {
+    if (!settings) return;
+    const next = { ...settings, dashboard_widgets: widgets };
+    setSettings(next);
+    await api.updateSetting('dashboard_widgets', JSON.stringify(widgets));
+  };
+
+  const saveReportColumns = async (cols: ReportColumnsConfig) => {
+    if (!settings) return;
+    const next = { ...settings, report_columns: cols };
+    setSettings(next);
+    await api.updateSetting('report_columns', JSON.stringify(cols));
   };
 
   const handleToggleTheme = async () => {
@@ -311,6 +498,7 @@ export default function App() {
   };
 
   const activeChannels = channels.filter((c) => c.active);
+  const singleActiveChannel = activeChannels.length === 1 ? activeChannels[0] : null;
   const channelLabel =
     activeChannels.length === 0
       ? 'Tüm Kanallar'
@@ -318,12 +506,27 @@ export default function App() {
         ? activeChannels[0].name
         : `${activeChannels[0].name} +${activeChannels.length - 1}`;
 
+  const visibleCards = settings?.visible_summary_cards ?? ['canli', 'sunucu', 'konuk', 'roportaj'];
+  const widgets = settings?.dashboard_widgets ?? [
+    { id: 'w_main_chart', kind: 'area', title: 'Aylık Yayın Akışı', span: 'wide' },
+    { id: 'w_top5', kind: 'top5', title: 'Öne Çıkanlar', span: 'narrow' },
+  ];
+
+  /* ==================== FLOATING TOP BAR (FIXED LIGHT/DARK GLASS + DOWNWARD TOOLTIPS) ==================== */
   const renderTopBar = () => (
-    <header className="max-w-[1260px] mx-auto px-6 pt-5 pb-2 flex flex-wrap items-center justify-between gap-4">
+    <header className="max-w-[1260px] mx-auto px-6 pt-5 pb-2 flex flex-wrap items-center justify-between gap-4 no-print">
       <button onClick={() => setScreen('home')} className="flex items-center gap-3 text-left cursor-pointer">
-        <IconBadge color="red">
-          <Radio className="w-5 h-5" strokeWidth={1.75} />
-        </IconBadge>
+        {singleActiveChannel?.logo_data ? (
+          <img
+            src={singleActiveChannel.logo_data}
+            alt={singleActiveChannel.name}
+            className="w-10 h-10 rounded-xl object-contain app-card p-1 shrink-0"
+          />
+        ) : (
+          <IconBadge color="red">
+            <Radio className="w-5 h-5" strokeWidth={1.75} />
+          </IconBadge>
+        )}
         <div>
           <div className="text-base font-semibold c-1 leading-tight">Cinegy Raporlayıcı</div>
           <div className="text-xs c-3 tabular">
@@ -332,14 +535,14 @@ export default function App() {
         </div>
       </button>
 
-      {/* Glisse Liquid Glass Floating Navigation */}
-      <Glass variant="regular" className="rounded-2xl p-1.5 flex items-center gap-1">
+      {/* Theme-Synced Liquid Glass Nav Bar */}
+      <nav className="glass-chrome rounded-2xl p-1.5 flex items-center gap-1">
         {(
           [
             { id: 'home', label: 'Özet', icon: <Home className="w-3.5 h-3.5" />, color: 'blue', tip: 'Özet kartları, canlı filtreler ve grafikler' },
-            { id: 'groups', label: 'Kişi Grupları', icon: <Tag className="w-3.5 h-3.5" />, color: 'indigo', tip: 'Simultane, Yurt, Şehir gibi kendi kişi gruplarınızı oluşturun' },
+            { id: 'groups', label: 'Kişi Grupları', icon: <Tag className="w-3.5 h-3.5" />, color: 'indigo', tip: 'Akıllı önerilerle veya elle kişi grupları oluşturun' },
             { id: 'database', label: 'Veritabanı', icon: <Database className="w-3.5 h-3.5" />, color: 'teal', tip: 'Yüklü XML paketleri ve tüm yayın kayıtları' },
-            { id: 'settings', label: 'Ayarlar', icon: <Settings className="w-3.5 h-3.5" />, color: 'amber', tip: 'Kanallar, otomatik kamera tablosu, Excel ve yedekleme' },
+            { id: 'settings', label: 'Ayarlar', icon: <Settings className="w-3.5 h-3.5" />, color: 'amber', tip: 'Kanallar, logolar, kameralar, sütunlar ve yedekleme' },
           ] as const
         ).map((item) => (
           <button
@@ -349,6 +552,7 @@ export default function App() {
               setChannelMenuOpen(false);
             }}
             data-tip={item.tip}
+            data-tip-pos="bottom"
             className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               screen === item.id ? 'app-card c-1' : 'c-2 hover:c-1'
             }`}
@@ -359,32 +563,39 @@ export default function App() {
             <span>{item.label}</span>
           </button>
         ))}
-      </Glass>
+      </nav>
 
       <div className="flex items-center gap-2">
         <button
           onClick={handleToggleTheme}
           data-tip={dark ? 'Açık temaya geç' : 'Koyu temaya geç'}
+          data-tip-pos="bottom"
           className="p-2.5 rounded-xl app-card c-2 hover:c-1 cursor-pointer"
         >
           {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
         <button
           onClick={() => setScreen('wizard')}
-          data-tip="Yeni XML dosyası veya klasör eklemek için sihirbazı aç"
+          data-tip="Yeni XML dosyası veya klasör içe aktar (Ctrl+I)"
+          data-tip-pos="bottom"
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium app-card c-1 hover:opacity-85 cursor-pointer"
         >
           <Upload className="w-4 h-4" />
-          <span className="hidden sm:inline">XML Ekle</span>
+          <span className="hidden sm:inline">XML İçe Aktar</span>
         </button>
         <button
-          onClick={() => handleExportExcel(null)}
-          data-tip="Aktif filtre ve gruplara göre Excel (.xlsx) indirir"
+          onClick={() => {
+            setReportPersonFilter(null);
+            setReportModalOpen(true);
+          }}
+          data-tip="Excel, Word veya Grafikli PDF raporu oluştur (Ctrl+R)"
+          data-tip-pos="bottom"
+          data-tip-align="right"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-white hover:opacity-90 cursor-pointer"
           style={{ background: 'var(--blue)' }}
         >
-          <FileSpreadsheet className="w-4 h-4" />
-          <span>Excel İndir</span>
+          <FileBarChart className="w-4 h-4" />
+          <span>Rapor Oluştur</span>
         </button>
       </div>
     </header>
@@ -408,7 +619,8 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               onClick={handleToggleTheme}
-              data-tip="Açık ve koyu tema arasında geçiş yap"
+              data-tip="Temayı değiştir"
+              data-tip-pos="bottom"
               className="p-2 rounded-xl app-card c-2 hover:c-1 cursor-pointer"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -424,9 +636,9 @@ export default function App() {
         </div>
 
         <div className="text-center space-y-2 pt-2">
-          <h1 className="text-3xl font-semibold m-0">XML dosyalarını bırakın veya arşivden devam edin</h1>
+          <h1 className="text-3xl font-semibold m-0">XML dosyalarını içe aktarın veya arşivden devam edin</h1>
           <p className="text-sm c-2 m-0 max-w-xl mx-auto">
-            İçeri aktarılan her XML dosyasından canlı bağlantılar, sunucu ve programlar, konuklar, röportajlar ve kamera kodları otomatik ayrıştırılır.
+            İçeri aktarılan her XML dosyasından canlı bağlantılar, sunucu ve programlar, stüdyo konukları, röportajlar ve kamera kodları otomatik ayrıştırılır.
           </p>
         </div>
 
@@ -444,11 +656,11 @@ export default function App() {
           <div className="space-y-1">
             <div className="text-lg font-semibold c-1">
               {dragOver
-                ? 'Bırakın, dosyalar içeri aktarılıyor'
+                ? 'Bırakın, XML dosyaları içe aktarılıyor'
                 : 'XML dosyalarını veya klasörünü bu pencereye sürükleyin'}
             </div>
             <div className="text-xs c-3">
-              Aynı klip birden fazla XML içinde geçse bile veritabanı otomatik tekrarsız saklar
+              Ardışık saatlik konuk ve program klipleri akıllı olarak tek oturumda birleştirilir
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -463,7 +675,10 @@ export default function App() {
             </button>
             <button
               disabled={busy}
-              onClick={async () => handleImportPaths(await api.pickXmlFolder())}
+              onClick={async () => {
+                const f = await api.pickFolder();
+                if (f) handleImportPaths([f]);
+              }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium app-subtle c-1 cursor-pointer hover:opacity-85"
             >
               <FolderOpen className="w-4 h-4" />
@@ -475,7 +690,7 @@ export default function App() {
         {totalClips > 0 && (
           <div className="app-card rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
-              <IconBadge color="teal" size="md">
+              <IconBadge color="teal">
                 <Database className="w-5 h-5" />
               </IconBadge>
               <div>
@@ -506,27 +721,76 @@ export default function App() {
     );
   };
 
-  /* ==================== SCREEN: ANA ÖZET (1 + 5 HİBRİT) ==================== */
+  /* ==================== SCREEN: ANA ÖZET (EDITABLE CARDS & WIDGETS) ==================== */
   const renderHome = () => {
     const people = dashboard?.people ?? [];
     const programs = dashboard?.programs ?? [];
     const monthlyTotals = dashboard?.monthly_totals ?? Array(12).fill(0);
     const maxPersonTotal = Math.max(...people.map((p) => p.total), 1);
     const years = Array.from(new Set(['2026', ...(dashboard?.available_years ?? [])]));
+    const countMap = Object.fromEntries((dashboard?.category_counts ?? []).map((c) => [c.id, c.count]));
+
+    const moveCard = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= visibleCards.length) return;
+      const copy = [...visibleCards];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      saveSummaryCards(copy);
+    };
+
+    const toggleSummaryCard = (id: string) => {
+      if (visibleCards.includes(id)) {
+        if (visibleCards.length <= 1) return notify('En az 1 özet kartı görünür olmalıdır');
+        saveSummaryCards(visibleCards.filter((c) => c !== id));
+      } else {
+        saveSummaryCards([...visibleCards, id]);
+      }
+    };
+
+    const addWidget = (kind: DashboardWidget['kind']) => {
+      const titles: Record<DashboardWidget['kind'], string> = {
+        area: 'Aylık Alan Grafiği',
+        bar: 'Aylık Sütun Grafiği',
+        heatmap: 'Kişi × Ay Isı Haritası',
+        donut: 'Dağılım Halkası',
+        top5: 'Öne Çıkanlar',
+      };
+      const w: DashboardWidget = {
+        id: 'w_' + Date.now(),
+        kind,
+        title: titles[kind],
+        span: kind === 'top5' ? 'narrow' : 'wide',
+      };
+      saveWidgets([...widgets, w]);
+    };
+
+    const removeWidget = (id: string) => {
+      if (widgets.length <= 1) return notify('En az 1 grafik bileşeni kalmalıdır');
+      saveWidgets(widgets.filter((w) => w.id !== id));
+    };
+
+    const moveWidget = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= widgets.length) return;
+      const copy = [...widgets];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      saveWidgets(copy);
+    };
 
     return (
       <>
         {renderTopBar()}
-        <main className="max-w-[1260px] mx-auto px-6 py-6 space-y-7 pb-16">
-          {/* Spotlight Search + Live Dynamic Channel / Group / Year Filters */}
-          <section className="app-card rounded-3xl p-4 sm:p-5 space-y-3.5 relative">
+        <main className="max-w-[1260px] mx-auto px-6 py-6 space-y-6 pb-16">
+          {/* Spotlight Search + Floating Overlay Channel Filter + Group + Year + Customize Toggle */}
+          <section className="app-card rounded-3xl p-4 sm:p-5 space-y-3.5 relative z-30">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex-1 min-w-[220px] flex items-center gap-3 px-4 py-2.5 rounded-2xl app-subtle">
                 <Search className="w-4 h-4 c-3 shrink-0" />
                 <input
+                  ref={searchInputRef}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Kişi, sunucu, program, şehir veya konu ara..."
+                  placeholder="Kişi, sunucu, program, şehir veya konu ara (Ctrl+K)..."
                   className="flex-1 bg-transparent text-sm c-1 outline-none"
                 />
                 {search && (
@@ -536,66 +800,79 @@ export default function App() {
                 )}
               </div>
 
-              {/* Dynamic Channel Popover right on Home */}
+              {/* Channel Dropdown — Floats cleanly over content with backdrop! */}
               <div className="relative">
                 <button
                   onClick={() => setChannelMenuOpen((o) => !o)}
-                  data-tip="Ayarlara gitmeden aktif kanalları buradan anında değiştirebilirsiniz"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer"
+                  data-tip="Aktif kanalları buradan anında seçebilirsiniz"
+                  data-tip-pos="bottom"
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer"
                   style={{ background: 'var(--red-bg)', color: 'var(--red)' }}
                 >
-                  <Tv className="w-3.5 h-3.5" />
+                  {singleActiveChannel?.logo_data ? (
+                    <img src={singleActiveChannel.logo_data} alt="" className="w-4 h-4 rounded object-contain" />
+                  ) : (
+                    <Tv className="w-3.5 h-3.5" />
+                  )}
                   <span>Kanal: {channelLabel}</span>
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
                 {channelMenuOpen && (
-                  <Glass
-                    variant="regular"
-                    className="absolute right-0 mt-2 w-64 rounded-2xl p-2 z-50 space-y-1 shadow-xl"
-                  >
-                    <div className="px-2.5 py-1 text-[11px] c-3 font-medium">Anlık Kanal Seçimi</div>
-                    {channels.map((ch) => (
-                      <button
-                        key={ch.id}
-                        onClick={async () => {
-                          await api.toggleChannel(ch.id);
-                          setChannels(await api.listChannels());
-                        }}
-                        className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                          ch.active ? 'app-card font-medium c-1' : 'c-2 hover:c-1'
-                        }`}
-                      >
-                        <span>{ch.name}</span>
-                        <span
-                          className="w-4 h-4 rounded flex items-center justify-center"
-                          style={ch.active ? { background: 'var(--blue)', color: '#fff' } : { background: 'var(--subtle)' }}
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setChannelMenuOpen(false)}
+                    />
+                    <div className="glass-chrome absolute right-0 top-[calc(100%+8px)] w-64 rounded-2xl p-2 z-50 space-y-1">
+                      <div className="px-2.5 py-1 text-[11px] c-3 font-medium">Anlık Kanal Seçimi</div>
+                      {channels.map((ch) => (
+                        <button
+                          key={ch.id}
+                          onClick={async () => {
+                            await api.toggleChannel(ch.id);
+                            setChannels(await api.listChannels());
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
+                            ch.active ? 'app-card font-medium c-1' : 'c-2 hover:c-1'
+                          }`}
                         >
-                          {ch.active && <Check className="w-3 h-3" />}
-                        </span>
-                      </button>
-                    ))}
-                    <div className="pt-1 border-t b-hair">
-                      <button
-                        onClick={() => {
-                          setChannelMenuOpen(false);
-                          setSettingsTab('kanallar');
-                          setScreen('settings');
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-xl text-xs text-left font-medium cursor-pointer"
-                        style={{ color: 'var(--blue)' }}
-                      >
-                        + Yeni kanal ekle (Ayarlar)
-                      </button>
+                          <span className="flex items-center gap-2 truncate">
+                            {ch.logo_data && (
+                              <img src={ch.logo_data} alt="" className="w-4 h-4 rounded object-contain shrink-0" />
+                            )}
+                            <span className="truncate">{ch.name}</span>
+                          </span>
+                          <span
+                            className="w-4 h-4 rounded flex items-center justify-center shrink-0"
+                            style={ch.active ? { background: 'var(--blue)', color: '#fff' } : { background: 'var(--subtle)' }}
+                          >
+                            {ch.active && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      ))}
+                      <div className="pt-1 border-t b-hair">
+                        <button
+                          onClick={() => {
+                            setChannelMenuOpen(false);
+                            setSettingsTab('kanallar');
+                            setScreen('settings');
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl text-xs text-left font-medium cursor-pointer"
+                          style={{ color: 'var(--blue)' }}
+                        >
+                          + Yeni kanal veya logo ekle (Ayarlar)
+                        </button>
+                      </div>
                     </div>
-                  </Glass>
+                  </>
                 )}
               </div>
 
-              {/* Dynamic Group Filter */}
               <select
                 value={selectedGroupId ?? ''}
                 onChange={(e) => setSelectedGroupId(e.target.value ? Number(e.target.value) : null)}
                 data-tip="Oluşturduğunuz özel kişi gruplarına göre filtreler"
+                data-tip-pos="bottom"
                 className="px-3.5 py-2.5 rounded-2xl text-xs font-medium outline-none cursor-pointer"
                 style={{ background: 'var(--indigo-bg)', color: 'var(--indigo)' }}
               >
@@ -607,11 +884,11 @@ export default function App() {
                 ))}
               </select>
 
-              {/* Dynamic Year Filter */}
               <select
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
                 data-tip="Rapor yılını doğrudan buradan değiştirin"
+                data-tip-pos="bottom"
                 className="px-3.5 py-2.5 rounded-2xl text-xs font-medium app-subtle c-1 outline-none cursor-pointer"
               >
                 <option value="Tümü">Yıl: Tümü</option>
@@ -621,6 +898,20 @@ export default function App() {
                   </option>
                 ))}
               </select>
+
+              <button
+                onClick={() => setEditHomeMode((m) => !m)}
+                data-tip="Özet kartlarını ve grafik bileşenlerini taşıyın, ekleyin veya kaldırın"
+                data-tip-pos="bottom"
+                data-tip-align="right"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer transition-colors ${
+                  editHomeMode ? 'text-white' : 'app-subtle c-1 hover:opacity-85'
+                }`}
+                style={editHomeMode ? { background: 'var(--blue)' } : undefined}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{editHomeMode ? 'Düzenlemeyi Bitir' : 'Ekranı Düzenle'}</span>
+              </button>
             </div>
 
             {/* Category Quick Pills */}
@@ -632,7 +923,6 @@ export default function App() {
                   <button
                     key={cat.id}
                     onClick={() => setCategory(cat.id)}
-                    data-tip={meta?.sub}
                     className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
                       on ? 'text-white' : 'app-subtle c-1 hover:opacity-80'
                     }`}
@@ -648,59 +938,146 @@ export default function App() {
                 );
               })}
             </div>
+
+            {/* Edit Mode Panel: Toggle Summary Cards & Add Chart Widgets */}
+            {editHomeMode && (
+              <div className="pt-3 border-t b-hair space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold c-1">Görünür Özet Kartlarını Seçin:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_CATEGORY_IDS.map((cid) => {
+                      const active = visibleCards.includes(cid);
+                      return (
+                        <button
+                          key={cid}
+                          onClick={() => toggleSummaryCard(cid)}
+                          className="px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer"
+                          style={
+                            active
+                              ? { background: 'var(--blue-bg)', color: 'var(--blue)' }
+                              : { background: 'var(--subtle)', color: 'var(--ink-3)' }
+                          }
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {CATEGORY_META[cid].title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold c-1">Yeni Grafik / Bileşen Ekle:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['area', '+ Alan Grafiği'],
+                        ['bar', '+ Sütun Grafiği'],
+                        ['heatmap', '+ Isı Haritası'],
+                        ['donut', '+ Dağılım Halkası'],
+                        ['top5', '+ Öne Çıkanlar'],
+                      ] as [DashboardWidget['kind'], string][]
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        onClick={() => addWidget(k)}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium app-subtle c-1 hover:opacity-80 cursor-pointer"
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
-          {/* 4 Spacious Summary Cards */}
+          {/* Customizable Summary Cards Grid */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {(dashboard?.category_counts ?? []).slice(0, 4).map((cat) => {
-              const meta = CATEGORY_META[cat.id];
-              const on = category === cat.id;
+            {visibleCards.map((cid, idx) => {
+              const meta = CATEGORY_META[cid];
+              if (!meta) return null;
+              const on = category === cid;
+              const count = countMap[cid] ?? 0;
               return (
-                <button
-                  key={cat.id}
-                  onClick={() => setCategory(cat.id)}
-                  data-tip={meta?.sub}
-                  className={`app-card rounded-3xl p-5 text-left transition-all cursor-pointer ${
-                    on ? 'ring-2 ring-[var(--blue)]' : 'hover:-translate-y-0.5'
-                  }`}
+                <div
+                  key={cid}
+                  onClick={() => !editHomeMode && setCategory(cid)}
+                  className={`app-card rounded-3xl p-5 text-left transition-all ${
+                    !editHomeMode ? 'cursor-pointer hover:-translate-y-0.5' : ''
+                  } ${on ? 'ring-2 ring-[var(--blue)]' : ''}`}
                 >
-                  <div className="flex items-center justify-between">
-                    <IconBadge color={meta?.color || 'blue'}>{meta?.icon}</IconBadge>
-                    {on && (
-                      <span
-                        className="text-[11px] font-medium px-2.5 py-1 rounded-full"
-                        style={{ background: 'var(--blue-bg)', color: 'var(--blue)' }}
-                      >
-                        Aktif
-                      </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <IconBadge color={meta.color}>{meta.icon}</IconBadge>
+                    {editHomeMode ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            moveCard(idx, -1);
+                          }}
+                          className="p-1 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            moveCard(idx, 1);
+                          }}
+                          className="p-1 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSummaryCard(cid);
+                          }}
+                          className="p-1 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      on && (
+                        <span
+                          className="text-[11px] font-medium px-2.5 py-1 rounded-full"
+                          style={{ background: 'var(--blue-bg)', color: 'var(--blue)' }}
+                        >
+                          Aktif
+                        </span>
+                      )
                     )}
                   </div>
                   <div className="text-3xl font-semibold tabular c-1 mt-4">
-                    {cat.count.toLocaleString('tr-TR')}
+                    {count.toLocaleString('tr-TR')}
                   </div>
-                  <div className="text-sm font-medium c-1 mt-1">{cat.label}</div>
-                  <div className="text-xs c-3 mt-0.5 truncate">{meta?.sub}</div>
-                </button>
+                  <div className="text-sm font-medium c-1 mt-1">{meta.title}</div>
+                  <div className="text-xs c-3 mt-0.5 truncate">{meta.sub}</div>
+                </div>
               );
             })}
           </section>
 
           {category === 'sunucu' ? (
-            /* Presenter & Program Analysis View */
+            /* Presenter & Program Analysis View (Session-Merged!) */
             <section className="app-card rounded-3xl overflow-hidden">
               <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold m-0">Sunucu ve Program Analizi</h2>
                   <p className="text-xs c-3 mt-0.5 m-0">
-                    XML kayıtlarındaki sunucu, program adı ve yayın sürelerinden otomatik çıkarılır
+                    Ardışık saatlik dilimler tek yayın oturumu olarak hesaplanır
                   </p>
                 </div>
                 <button
-                  onClick={() => handleExportExcel(null)}
+                  onClick={() => {
+                    setReportPersonFilter(null);
+                    setReportModalOpen(true);
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
                   style={{ background: 'var(--indigo)' }}
                 >
-                  Program Raporunu İndir
+                  Program Raporu Oluştur
                 </button>
               </div>
               <div className="overflow-x-auto scroll-clean">
@@ -709,14 +1086,13 @@ export default function App() {
                     <tr className="border-b b-hair c-3" style={{ background: 'var(--subtle)' }}>
                       <th className="py-3 px-6 font-medium">Sunucu</th>
                       <th className="py-3 px-4 font-medium">Program Adı</th>
-                      <th className="py-3 px-4 font-medium text-right">Yayın</th>
+                      <th className="py-3 px-4 font-medium text-right">Yayın Sayısı</th>
                       <th className="py-3 px-4 font-medium text-right">Canlı Bağlantı</th>
-                      <th className="py-3 px-4 font-medium text-right">Konuk</th>
-                      <th className="py-3 px-6 font-medium text-right">Ort. Süre</th>
+                      <th className="py-3 px-6 font-medium text-right">Konuk Oturumu</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y b-hair">
-                    {programs.slice(0, 60).map((pr, idx) => (
+                    {programs.slice(0, 80).map((pr, idx) => (
                       <tr key={idx}>
                         <td className="py-3.5 px-6 font-semibold c-1 whitespace-nowrap">{pr.presenter}</td>
                         <td className="py-3.5 px-4 c-2">{pr.program_name}</td>
@@ -724,10 +1100,9 @@ export default function App() {
                         <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--red)' }}>
                           {pr.live_count}
                         </td>
-                        <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--amber)' }}>
+                        <td className="py-3.5 px-6 text-right tabular" style={{ color: 'var(--amber)' }}>
                           {pr.guest_count}
                         </td>
-                        <td className="py-3.5 px-6 text-right tabular c-3">{pr.avg_minutes} dk</td>
                       </tr>
                     ))}
                   </tbody>
@@ -736,78 +1111,118 @@ export default function App() {
             </section>
           ) : (
             <>
-              {/* Interactive Multi-Chart + Ranked Top 5 */}
+              {/* Customizable Dynamic Chart Widgets Grid */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <div className="lg:col-span-8 app-card rounded-3xl p-6 space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-semibold m-0">Grafik Görünümü</h2>
-                      <p className="text-xs c-3 mt-0.5 m-0">
-                        Seçili kanal, grup ve kategoriye göre anlık güncellenir
-                      </p>
-                    </div>
-                    <SegmentedControl
-                      size="sm"
-                      value={chartType}
-                      onValueChange={(v) => setChartType(v as ChartKind)}
-                      items={[
-                        { value: 'area', label: 'Alan' },
-                        { value: 'bar', label: 'Sütun' },
-                        { value: 'heatmap', label: 'Isı Haritası' },
-                        { value: 'donut', label: 'Halka' },
-                      ]}
-                    />
-                  </div>
-                  <InteractiveChart
-                    kind={chartType}
-                    monthlyTotals={monthlyTotals}
-                    people={people}
-                    groups={groups}
-                    onSelectPerson={handleOpenPerson}
-                  />
-                </div>
+                {widgets.map((w, idx) => {
+                  const colSpan =
+                    w.span === 'narrow'
+                      ? 'lg:col-span-4'
+                      : w.span === 'half'
+                        ? 'lg:col-span-6'
+                        : 'lg:col-span-8';
+                  return (
+                    <div key={w.id} className={`${colSpan} app-card rounded-3xl p-6 space-y-4`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-base font-semibold m-0">{w.title}</h2>
+                          <p className="text-xs c-3 mt-0.5 m-0">
+                            {w.kind === 'top5' ? 'Detay için isme tıklayın' : 'Seçili filtrelere göre anlık'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {w.kind !== 'top5' && !editHomeMode && (
+                            <div className="p-0.5 rounded-xl app-subtle inline-flex gap-0.5 text-[11px] font-medium">
+                              {(
+                                [
+                                  ['area', 'Alan'],
+                                  ['bar', 'Sütun'],
+                                  ['heatmap', 'Isı'],
+                                  ['donut', 'Halka'],
+                                ] as [ChartKind, string][]
+                              ).map(([ck, cl]) => (
+                                <button
+                                  key={ck}
+                                  onClick={() => {
+                                    const copy = [...widgets];
+                                    copy[idx] = { ...w, kind: ck };
+                                    saveWidgets(copy);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                                    w.kind === ck ? 'app-card c-1' : 'c-2 hover:c-1'
+                                  }`}
+                                >
+                                  {cl}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {editHomeMode && (
+                            <>
+                              <button
+                                onClick={() => moveWidget(idx, -1)}
+                                className="p-1.5 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                              >
+                                <ArrowLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => moveWidget(idx, 1)}
+                                className="p-1.5 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                              >
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => removeWidget(w.id)}
+                                className="p-1.5 rounded-lg app-subtle c-2 hover:c-1 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
 
-                <div className="lg:col-span-4 app-card rounded-3xl p-6 flex flex-col justify-between">
-                  <div>
-                    <h2 className="text-base font-semibold m-0">Öne Çıkanlar</h2>
-                    <p className="text-xs c-3 mt-0.5 m-0">Detay için isme tıklayın</p>
-                    <div className="mt-5 space-y-3.5">
-                      {people.slice(0, 5).map((p) => (
-                        <button
-                          key={p.name}
-                          onClick={() => handleOpenPerson(p.name)}
-                          className="w-full text-left space-y-1.5 hover:opacity-80 cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium c-1 truncate">{p.name}</span>
-                            <span className="font-semibold tabular c-1">{p.total}</span>
-                          </div>
-                          <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--subtle)' }}>
-                            <div
-                              className="h-full rounded-full"
-                              style={{
-                                width: `${Math.round((p.total / maxPersonTotal) * 100)}%`,
-                                background: 'var(--blue)',
-                              }}
-                            />
-                          </div>
-                        </button>
-                      ))}
-                      {people.length === 0 && (
-                        <div className="text-xs c-3 py-6 text-center">Henüz kayıt bulunmuyor</div>
+                      {w.kind === 'top5' ? (
+                        <div className="space-y-3.5">
+                          {people.slice(0, 5).map((p) => (
+                            <button
+                              key={p.name}
+                              onClick={() => handleOpenPerson(p.name)}
+                              className="w-full text-left space-y-1.5 hover:opacity-80 cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-medium c-1 truncate">{p.name}</span>
+                                <span className="font-semibold tabular c-1">{p.total}</span>
+                              </div>
+                              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--subtle)' }}>
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${Math.round((p.total / maxPersonTotal) * 100)}%`,
+                                    background: 'var(--blue)',
+                                  }}
+                                />
+                              </div>
+                            </button>
+                          ))}
+                          {people.length === 0 && (
+                            <div className="text-xs c-3 py-6 text-center">Henüz kayıt bulunmuyor</div>
+                          )}
+                        </div>
+                      ) : (
+                        <InteractiveChart
+                          kind={w.kind}
+                          monthlyTotals={monthlyTotals}
+                          people={people}
+                          groups={groups}
+                          onSelectPerson={handleOpenPerson}
+                        />
                       )}
                     </div>
-                  </div>
-                  <button
-                    onClick={() => setScreen('groups')}
-                    className="mt-6 w-full py-2.5 rounded-xl text-xs font-medium app-subtle c-1 hover:opacity-85 cursor-pointer"
-                  >
-                    Özel Kişi Grubu Oluştur / Düzenle →
-                  </button>
-                </div>
+                  );
+                })}
               </section>
 
-              {/* Clickable Person List */}
+              {/* Clickable Person List with Photos */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base font-semibold m-0">Kişi Özeti</h2>
@@ -826,9 +1241,11 @@ export default function App() {
                         className="app-card rounded-3xl p-5 flex items-center justify-between gap-4 text-left transition-all hover:-translate-y-0.5 cursor-pointer"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <IconBadge color={CATEGORY_META[category]?.color || 'red'}>
-                            {CATEGORY_META[category]?.icon || <Radio className="w-5 h-5" />}
-                          </IconBadge>
+                          <PersonAvatar
+                            photoData={p.photo_data}
+                            color={CATEGORY_META[category]?.color || 'red'}
+                            fallback={CATEGORY_META[category]?.icon || <Radio className="w-5 h-5" />}
+                          />
                           <div className="min-w-0">
                             <div className="text-sm font-semibold c-1 truncate">{p.name}</div>
                             <div className="text-xs c-2 mt-0.5 truncate">
@@ -868,7 +1285,7 @@ export default function App() {
     );
   };
 
-  /* ==================== SCREEN: KİŞİ DETAYI ==================== */
+  /* ==================== SCREEN: KİŞİ DETAYI (WITH PHOTO UPLOAD!) ==================== */
   const renderDetail = () => {
     if (!personDetail) return null;
     const maxVal = Math.max(...personDetail.counts, 1);
@@ -886,21 +1303,47 @@ export default function App() {
               <ChevronLeft className="w-4 h-4" />
               <span>Ana Özete Dön</span>
             </button>
-            <button
-              onClick={() => handleExportExcel(personDetail.name)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-white cursor-pointer"
-              style={{ background: 'var(--green)' }}
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Kişi Excel İndir</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  const img = await api.pickImageFile();
+                  if (!img) return;
+                  try {
+                    const dataUrl = await api.setPersonPhoto(personDetail.name, img);
+                    setPersonDetail({ ...personDetail, photo_data: dataUrl });
+                    await refreshDashboard();
+                    notify('Kişi fotoğrafı kaydedildi');
+                  } catch (e) {
+                    notify(String(e));
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium app-card c-1 cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>{personDetail.photo_data ? 'Fotoğrafı Değiştir' : 'Fotoğraf Ekle'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setReportPersonFilter(personDetail.name);
+                  setReportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-white cursor-pointer"
+                style={{ background: 'var(--blue)' }}
+              >
+                <FileBarChart className="w-4 h-4" />
+                <span>Kişi Raporu Oluştur</span>
+              </button>
+            </div>
           </div>
 
           <div className="app-card rounded-3xl p-6 flex flex-wrap items-center justify-between gap-6">
             <div className="flex items-center gap-4">
-              <IconBadge color="red" size="lg">
-                <Radio className="w-7 h-7" />
-              </IconBadge>
+              <PersonAvatar
+                photoData={personDetail.photo_data}
+                color="red"
+                size="lg"
+                fallback={<Radio className="w-7 h-7" />}
+              />
               <div>
                 <h1 className="text-2xl font-semibold m-0">{personDetail.name}</h1>
                 <p className="text-sm c-2 mt-1 m-0">
@@ -910,7 +1353,7 @@ export default function App() {
             </div>
             <div className="flex items-center gap-8">
               <div>
-                <div className="text-xs c-3">Yıllık Toplam</div>
+                <div className="text-xs c-3">Toplam</div>
                 <div className="text-3xl font-semibold tabular mt-0.5">{personDetail.total}</div>
               </div>
               <div>
@@ -954,7 +1397,7 @@ export default function App() {
             <div className="px-6 py-4 border-b b-hair flex items-center justify-between">
               <div>
                 <h2 className="text-base font-semibold m-0">Doğrulanmış Yayın Kayıtları ({personDetail.clips.length})</h2>
-                <p className="text-xs c-3 mt-0.5 m-0">Her satır doğrudan XML içindeki gerçek yayını gösterir</p>
+                <p className="text-xs c-3 mt-0.5 m-0">Tarih, kanal, sunucu ve program bilgileri</p>
               </div>
             </div>
             <div className="divide-y b-hair max-h-[480px] overflow-y-auto scroll-clean">
@@ -967,12 +1410,8 @@ export default function App() {
                     <div className="text-xs c-2">{cl.snippet || cl.location || cl.role}</div>
                   </div>
                   <div className="text-right text-xs tabular shrink-0">
-                    <div className="font-medium c-1">
-                      {cl.date_str} {cl.start_time ? `· ${cl.start_time.slice(0, 5)}` : ''}
-                    </div>
-                    <div className="c-3">
-                      {cl.channel} {cl.duration_min > 0 ? `· ${cl.duration_min} dk` : ''}
-                    </div>
+                    <div className="font-medium c-1">{cl.date_str}</div>
+                    <div className="c-3">{cl.channel}</div>
                   </div>
                 </div>
               ))}
@@ -983,7 +1422,7 @@ export default function App() {
     );
   };
 
-  /* ==================== SCREEN: ÖZEL KİŞİ GRUPLARI ==================== */
+  /* ==================== SCREEN: KİŞİ GRUPLARI + AKILLI ÖNERİLER ==================== */
   const renderGroups = () => {
     const activeGrp = groups.find((g) => g.id === selectedGroupManageId) || groups[0] || null;
     const gq = groupPeopleSearch.trim().toLocaleLowerCase('tr-TR');
@@ -996,9 +1435,67 @@ export default function App() {
           <div>
             <h1 className="text-2xl font-semibold m-0">Özel Kişi Grupları</h1>
             <p className="text-sm c-2 mt-1 m-0">
-              İstediğiniz isimde grup oluşturun (örneğin Simultane, İstanbul, Gece Ekibi) ve XML dosyalarından otomatik tanınan kişileri tek tıkla ekleyin.
+              Program bağlanılan şehir ve açıklamalara göre otomatik grup önerileri sunar; isterseniz kendi gruplarınızı da oluşturabilirsiniz.
             </p>
           </div>
+
+          {/* Smart Auto-Group Suggestions Banner */}
+          {suggestions.length > 0 && (
+            <section className="app-card rounded-3xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <IconBadge color="indigo" size="sm">
+                    <Sparkles className="w-4 h-4" />
+                  </IconBadge>
+                  <div>
+                    <div className="text-sm font-semibold c-1">Akıllı Grup Önerileri</div>
+                    <div className="text-xs c-3">
+                      Şehir, ülke ve simultane bilgilerine göre tespit edilen gruplar
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    for (const s of suggestions) {
+                      await api.applyGroupSuggestion(s.group_name, s.color, s.members);
+                    }
+                    const next = await api.listGroups();
+                    setGroups(next);
+                    if (next.length > 0) setSelectedGroupManageId(next[0].id);
+                    notify('Tüm önerilen gruplar uygulandı');
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                  style={{ background: 'var(--indigo)' }}
+                >
+                  Tüm Önerileri Uygula
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {suggestions.map((s) => (
+                  <div key={s.group_name} className="app-subtle rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold c-1">{s.group_name}</div>
+                      <div className="text-[11px] c-3 truncate">{s.reason}</div>
+                      <div className="text-[11px] font-medium mt-1" style={{ color: `var(--${s.color})` }}>
+                        {s.members.length} kişi önerildi
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const created = await api.applyGroupSuggestion(s.group_name, s.color, s.members);
+                        setGroups(await api.listGroups());
+                        setSelectedGroupManageId(created.id);
+                        notify(`${s.group_name} grubu oluşturuldu (${s.members.length} kişi)`);
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-xs font-medium app-card c-1 shrink-0 cursor-pointer hover:opacity-80"
+                    >
+                      Uygula
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
             <div className="md:col-span-4 space-y-4">
@@ -1062,7 +1559,6 @@ export default function App() {
                         setSelectedGroupManageId(next[0]?.id ?? null);
                         notify('Grup silindi');
                       }}
-                      data-tip="Grubu sil"
                       className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1070,7 +1566,7 @@ export default function App() {
                   </div>
                 ))}
                 {groups.length === 0 && (
-                  <div className="p-6 text-xs c-3 text-center">Henüz grup yok. Yukarıdan oluşturabilirsiniz.</div>
+                  <div className="p-6 text-xs c-3 text-center">Henüz grup yok. Yukarıdan öneri uygulayın veya yeni ekleyin.</div>
                 )}
               </div>
             </div>
@@ -1081,9 +1577,7 @@ export default function App() {
                   <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold m-0">{activeGrp.name} Üyeleri</h2>
-                      <p className="text-xs c-3 mt-0.5 m-0">
-                        Bu gruba dahil olacak kişileri açın, ardından tek tıkla grup raporuna geçin
-                      </p>
+                      <p className="text-xs c-3 mt-0.5 m-0">Üyeleri açıp kapatın ve tek tıkla grup raporuna geçin</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl app-subtle">
@@ -1128,17 +1622,10 @@ export default function App() {
                         </div>
                       );
                     })}
-                    {filteredKnown.length === 0 && (
-                      <div className="p-8 text-xs c-3 text-center">
-                        Önce XML dosyası yüklediğinizde tüm kişiler burada listelenir.
-                      </div>
-                    )}
                   </div>
                 </>
               ) : (
-                <div className="p-10 text-sm c-3 text-center">
-                  Soldaki kutudan yeni bir grup oluşturarak başlayın.
-                </div>
+                <div className="p-10 text-sm c-3 text-center">Bir grup oluşturun veya yukarıdaki akıllı önerilerden birini uygulayın.</div>
               )}
             </div>
           </div>
@@ -1177,18 +1664,14 @@ export default function App() {
               style={{ background: 'var(--blue)' }}
             >
               <Upload className="w-4 h-4" />
-              <span>Yeni XML Paketi Ekle</span>
+              <span>XML İçe Aktar</span>
             </button>
           </div>
         </div>
 
-        {/* Archive Packs */}
         <section className="app-card rounded-3xl overflow-hidden">
           <div className="px-6 py-4 border-b b-hair">
             <h2 className="text-base font-semibold m-0">Yüklü XML Paketleri ({archives.length})</h2>
-            <p className="text-xs c-3 mt-0.5 m-0">
-              Raporlara dahil etmek istediğiniz paketleri açıp kapatabilir veya silebilirsiniz
-            </p>
           </div>
           <div className="divide-y b-hair">
             {archives.map((arc) => (
@@ -1218,7 +1701,6 @@ export default function App() {
                       await loadMetadata();
                       notify(`${arc.name} arşivi silindi`);
                     }}
-                    data-tip="Bu paketi ve kliplerini veritabanından sil"
                     className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1226,13 +1708,9 @@ export default function App() {
                 </div>
               </div>
             ))}
-            {archives.length === 0 && (
-              <div className="p-8 text-xs c-3 text-center">Henüz yüklenmiş XML paketi yok.</div>
-            )}
           </div>
         </section>
 
-        {/* Unified Searchable Clip Records */}
         <section className="app-card rounded-3xl overflow-hidden">
           <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
             <span className="text-base font-semibold">Tüm Kayıtlar ({dbRecords.length})</span>
@@ -1264,7 +1742,7 @@ export default function App() {
             <table className="w-full text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b b-hair c-3" style={{ background: 'var(--subtle)' }}>
-                  <th className="py-3 px-5 font-medium">Tarih / Süre</th>
+                  <th className="py-3 px-5 font-medium">Tarih</th>
                   <th className="py-3 px-4 font-medium">Kanal</th>
                   <th className="py-3 px-4 font-medium">Sunucu ve Program</th>
                   <th className="py-3 px-4 font-medium">Kişi ve Rol</th>
@@ -1274,12 +1752,7 @@ export default function App() {
               <tbody className="divide-y b-hair">
                 {dbRecords.map((cl, idx) => (
                   <tr key={idx}>
-                    <td className="py-3 px-5 tabular whitespace-nowrap">
-                      <span className="font-medium c-1">{cl.date_str}</span>{' '}
-                      <span className="c-3">
-                        {cl.start_time.slice(0, 5)} {cl.duration_min > 0 ? `· ${cl.duration_min} dk` : ''}
-                      </span>
-                    </td>
+                    <td className="py-3 px-5 tabular whitespace-nowrap font-medium c-1">{cl.date_str}</td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
                         className="px-2.5 py-1 rounded-lg font-medium"
@@ -1307,17 +1780,138 @@ export default function App() {
     </>
   );
 
+  /* ==================== SCREEN: GRAFİKLİ PDF ÖNİZLEME & YAZDIRMA ==================== */
+  const renderPdfPreview = () => {
+    const people = dashboard?.people ?? [];
+    const programs = dashboard?.programs ?? [];
+    const monthlyTotals = dashboard?.monthly_totals ?? Array(12).fill(0);
+
+    return (
+      <div className="max-w-[1000px] mx-auto px-6 py-8 space-y-6">
+        <div className="flex items-center justify-between no-print">
+          <button
+            onClick={() => setScreen('home')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium app-card c-1 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>Ana Özete Dön</span>
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white cursor-pointer"
+            style={{ background: 'var(--blue)' }}
+          >
+            <Printer className="w-4 h-4" />
+            <span>PDF Olarak Kaydet / Yazdır</span>
+          </button>
+        </div>
+
+        <div className="app-card rounded-3xl p-8 space-y-8">
+          <div className="flex items-center justify-between border-b b-hair pb-5">
+            <div className="flex items-center gap-4">
+              {singleActiveChannel?.logo_data && (
+                <img src={singleActiveChannel.logo_data} alt="" className="w-12 h-12 rounded-xl object-contain" />
+              )}
+              <div>
+                <h1 className="text-2xl font-semibold m-0 c-1">{pdfTitle}</h1>
+                <p className="text-xs c-3 mt-1 m-0">
+                  Yönetici Özet Raporu · Toplam {(dashboard?.grand_total ?? 0).toLocaleString('tr-TR')} kayıt
+                </p>
+              </div>
+            </div>
+            <div className="text-right text-xs c-3">
+              <div>Kanal: {channelLabel}</div>
+              <div>Yıl: {selectedYear}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="app-subtle rounded-2xl p-5 space-y-3">
+              <div className="text-sm font-semibold c-1">Aylık Dağılım Grafiği</div>
+              <InteractiveChart
+                kind="bar"
+                monthlyTotals={monthlyTotals}
+                people={people}
+                groups={groups}
+                onSelectPerson={() => {}}
+              />
+            </div>
+            <div className="app-subtle rounded-2xl p-5 space-y-3">
+              <div className="text-sm font-semibold c-1">Pay Dağılımı</div>
+              <InteractiveChart
+                kind="donut"
+                monthlyTotals={monthlyTotals}
+                people={people}
+                groups={groups}
+                onSelectPerson={() => {}}
+              />
+            </div>
+          </div>
+
+          <div>
+            <h2 className="text-base font-semibold mb-3">Özet Tablo</h2>
+            {category === 'sunucu' ? (
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b b-hair c-3">
+                    <th className="py-2 px-3">Sunucu</th>
+                    <th className="py-2 px-3">Program</th>
+                    <th className="py-2 px-3 text-right">Yayın</th>
+                    <th className="py-2 px-3 text-right">Canlı</th>
+                    <th className="py-2 px-3 text-right">Konuk</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y b-hair">
+                  {programs.slice(0, 25).map((pr, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 px-3 font-medium c-1">{pr.presenter}</td>
+                      <td className="py-2 px-3 c-2">{pr.program_name}</td>
+                      <td className="py-2 px-3 text-right tabular font-semibold">{pr.broadcasts}</td>
+                      <td className="py-2 px-3 text-right tabular">{pr.live_count}</td>
+                      <td className="py-2 px-3 text-right tabular">{pr.guest_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b b-hair c-3">
+                    <th className="py-2 px-3">Kişi</th>
+                    <th className="py-2 px-3">Konum</th>
+                    <th className="py-2 px-3 text-right">Toplam</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y b-hair">
+                  {people.slice(0, 30).map((p) => (
+                    <tr key={p.name}>
+                      <td className="py-2 px-3 font-medium c-1">{p.name}</td>
+                      <td className="py-2 px-3 c-2">{p.top_location}</td>
+                      <td className="py-2 px-3 text-right tabular font-semibold">{p.total}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   /* ==================== SCREEN: ZENGİN AYARLAR ==================== */
   const renderSettings = () => {
     const cq = camSearch.trim().toLowerCase();
     const filteredCams = cameras.filter(
       (c) => !cq || c.code.toLowerCase().includes(cq) || c.label.toLowerCase().includes(cq)
     );
+    const cols = settings?.report_columns;
 
     const tabs: { id: SettingsTab; label: string; color: string; icon: React.ReactNode }[] = [
-      { id: 'kanallar', label: 'Yayın Kanalları', color: 'red', icon: <Tv className="w-4 h-4" /> },
+      { id: 'kanallar', label: 'Yayın Kanalları ve Logolar', color: 'red', icon: <Tv className="w-4 h-4" /> },
       { id: 'kameralar', label: 'Kamera Kodları (Otomatik)', color: 'teal', icon: <Camera className="w-4 h-4" /> },
-      { id: 'excel', label: 'Excel ve Raporlama', color: 'green', icon: <FileSpreadsheet className="w-4 h-4" /> },
+      { id: 'rapor', label: 'Rapor Sütunları ve Oturum', color: 'green', icon: <FileBarChart className="w-4 h-4" /> },
+      { id: 'medya', label: 'Fotoğraflar ve Kısayollar', color: 'blue', icon: <Keyboard className="w-4 h-4" /> },
       { id: 'yedek', label: 'Kurulum ve Yedekleme', color: 'indigo', icon: <ShieldCheck className="w-4 h-4" /> },
     ];
 
@@ -1347,26 +1941,44 @@ export default function App() {
               {settingsTab === 'kanallar' && (
                 <>
                   <div>
-                    <h2 className="text-xl font-semibold m-0">Yayın Kanalları</h2>
+                    <h2 className="text-xl font-semibold m-0">Yayın Kanalları ve Logolar</h2>
                     <p className="text-sm c-2 mt-1 m-0">
-                      Ana ekrandaki kanal filtresinde görünecek kanalları yönetin. Yeni kanal eklediğinizde veritabanında anında tanınır.
+                      Kanalları yönetin ve her kanala özel PNG/JPG logo ekleyin. Logolar üst barda ve PDF raporlarda görünür.
                     </p>
                   </div>
                   <div className="app-card rounded-3xl divide-y b-hair overflow-hidden">
                     {channels.map((ch) => (
                       <div key={ch.id} className="px-5 py-3.5 flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                          <IconBadge color={ch.color || 'blue'} size="sm">
-                            <Tv className="w-4 h-4" />
-                          </IconBadge>
+                          {ch.logo_data ? (
+                            <img src={ch.logo_data} alt="" className="w-9 h-9 rounded-lg object-contain app-subtle p-1" />
+                          ) : (
+                            <IconBadge color={ch.color || 'blue'} size="sm">
+                              <Tv className="w-4 h-4" />
+                            </IconBadge>
+                          )}
                           <div>
                             <div className="text-sm font-medium c-1">{ch.name}</div>
-                            <div className="text-xs c-3">
-                              {ch.desc_text || `Arama kalıbı: ${ch.pattern}`}
-                            </div>
+                            <div className="text-xs c-3">{ch.desc_text || `Arama kalıbı: ${ch.pattern}`}</div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            onClick={async () => {
+                              const img = await api.pickImageFile();
+                              if (!img) return;
+                              try {
+                                await api.setChannelLogo(ch.id, img);
+                                setChannels(await api.listChannels());
+                                notify(`${ch.name} logosu kaydedildi`);
+                              } catch (e) {
+                                notify(String(e));
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium app-subtle c-1 cursor-pointer"
+                          >
+                            {ch.logo_data ? 'Logo Değiştir' : 'Logo Ekle'}
+                          </button>
                           <Switch
                             checked={ch.active}
                             onCheckedChange={async () => {
@@ -1380,7 +1992,6 @@ export default function App() {
                               setChannels(await api.listChannels());
                               notify(`${ch.name} silindi`);
                             }}
-                            data-tip="Kanalı sil"
                             className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1429,7 +2040,7 @@ export default function App() {
                   <div>
                     <h2 className="text-xl font-semibold m-0">3G / 4G / 5G Kamera Kodları</h2>
                     <p className="text-sm c-2 mt-1 m-0">
-                      Program XML dosyalarındaki tüm 3G, 4G ve 5G kamera numaralarını otomatik algılayıp bu tabloya listeler. Tekrar ekleme engellidir ve her satır silinebilir.
+                      XML dosyalarındaki tüm kamera numaraları otomatik algılanır. Tekrar ekleme engellidir.
                     </p>
                   </div>
                   <div className="app-card rounded-3xl px-5 py-4 flex items-center justify-between gap-4">
@@ -1438,7 +2049,7 @@ export default function App() {
                         Ham 3G / 4G / 5G saha kayıtlarını yayın raporundan hariç tut
                       </div>
                       <div className="text-xs c-3">
-                        Açıkken sadece ana yayın kayıtları sayılır, isterseniz aşağıdaki tablodan tekil kamera açabilirsiniz
+                        Açıkken sadece ana yayın kayıtları sayılır, aşağıdan tekil kamera dahil edebilirsiniz
                       </div>
                     </div>
                     <Switch
@@ -1449,12 +2060,9 @@ export default function App() {
                       }}
                     />
                   </div>
-
                   <div className="app-card rounded-3xl overflow-hidden">
                     <div className="px-5 py-3.5 border-b b-hair flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-sm font-semibold">
-                        Algılanan ve Kayıtlı Kameralar ({cameras.length})
-                      </span>
+                      <span className="text-sm font-semibold">Algılanan Kameralar ({cameras.length})</span>
                       <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl app-subtle">
                         <Search className="w-3.5 h-3.5 c-3" />
                         <input
@@ -1550,24 +2158,144 @@ export default function App() {
                 </>
               )}
 
-              {settingsTab === 'excel' && (
+              {settingsTab === 'rapor' && cols && (
                 <>
-                  <h2 className="text-xl font-semibold m-0">Excel ve Raporlama</h2>
+                  <div>
+                    <h2 className="text-xl font-semibold m-0">Rapor Sütunları ve Akıllı Oturum Birleştirme</h2>
+                    <p className="text-sm c-2 mt-1 m-0">
+                      Saatlik kliplerde tekrarlanan stüdyo konuklarını ve uzun programları akıllı olarak tek oturum sayın, raporda görünecek sütunları özelleştirin.
+                    </p>
+                  </div>
                   <div className="app-card rounded-3xl divide-y b-hair">
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium c-1">Detay Sayfasını Excel’e Ekle</div>
+                        <div className="text-sm font-medium c-1">Ardışık saatlik konuk ve program yayınlarını tek oturum say</div>
                         <div className="text-xs c-3">
-                          İkinci sayfada tarih, saat, sunucu, program ve süre bilgilerini listeler
+                          Gece yarısını aşan veya saatlerce süren programlarda aynı konuk ve sunucu tek yayın olarak sayılır
                         </div>
                       </div>
                       <Switch
-                        checked={settings?.include_detail_sheet ?? true}
+                        checked={settings?.merge_consecutive_sessions ?? true}
                         onCheckedChange={async (checked) => {
-                          await api.updateSetting('include_detail_sheet', checked ? 'true' : 'false');
+                          await api.updateSetting('merge_consecutive_sessions', checked ? 'true' : 'false');
                           setSettings(await api.getSettings());
                         }}
                       />
+                    </div>
+                    <div className="px-5 py-4 space-y-3">
+                      <div className="text-sm font-medium c-1">Özet Sayfası Ek Sütunları</div>
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          [
+                            ['summary_location', 'Konum Sütunu'],
+                            ['summary_groups', 'Grup Sütunu'],
+                          ] as [keyof ReportColumnsConfig, string][]
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            onClick={() => saveReportColumns({ ...cols, [k]: !cols[k] })}
+                            className="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                            style={
+                              cols[k]
+                                ? { background: 'var(--blue-bg)', color: 'var(--blue)' }
+                                : { background: 'var(--subtle)', color: 'var(--ink-3)' }
+                            }
+                          >
+                            {cols[k] ? '✓ ' : '+ '}
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="px-5 py-4 space-y-3">
+                      <div className="text-sm font-medium c-1">Detay Sayfası Sütunları</div>
+                      <div className="text-xs c-3">
+                        Klip Başlangıç Saati ve Klip Süresi yanıltıcı olabileceği için varsayılan olarak kapalıdır
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          [
+                            ['detail_date', 'Tarih'],
+                            ['detail_channel', 'Kanal'],
+                            ['detail_presenter', 'Sunucu'],
+                            ['detail_program', 'Program'],
+                            ['detail_person', 'Kişi'],
+                            ['detail_role', 'Rol'],
+                            ['detail_location', 'Konum'],
+                            ['detail_snippet', 'Açıklama'],
+                            ['detail_clip_time', 'Klip Saati (İsteğe Bağlı)'],
+                            ['detail_clip_duration', 'Klip Süresi (İsteğe Bağlı)'],
+                          ] as [keyof ReportColumnsConfig, string][]
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            onClick={() => saveReportColumns({ ...cols, [k]: !cols[k] })}
+                            className="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                            style={
+                              cols[k]
+                                ? { background: 'var(--blue-bg)', color: 'var(--blue)' }
+                                : { background: 'var(--subtle)', color: 'var(--ink-3)' }
+                            }
+                          >
+                            {cols[k] ? '✓ ' : '+ '}
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {settingsTab === 'medya' && (
+                <>
+                  <div>
+                    <h2 className="text-xl font-semibold m-0">Toplu Fotoğraf Eşleme ve Masaüstü Kısayolları</h2>
+                    <p className="text-sm c-2 mt-1 m-0">
+                      Kişilere tek tek fotoğraf yüklemek yerine, ad-soyad ile adlandırılmış fotoğraf klasörünüzü tek tıkla eşleyebilirsiniz.
+                    </p>
+                  </div>
+                  <div className="app-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold c-1">Fotoğraf Klasöründen Toplu Eşle</div>
+                      <div className="text-xs c-3 mt-0.5">
+                        Örneğin klasörde "Ahmet Kaya.jpg" varsa veritabanındaki kişiye otomatik atanır
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const folder = await api.pickFolder();
+                        if (!folder) return;
+                        try {
+                          const res = await api.importPhotoFolder(folder);
+                          await refreshDashboard();
+                          notify(`${res.total_files} görsel tarandı, ${res.matched} kişi otomatik eşlendi`);
+                        } catch (e) {
+                          notify(String(e));
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                      style={{ background: 'var(--blue)' }}
+                    >
+                      <ImagePlus className="w-4 h-4" />
+                      <span>Klasör Seç ve Eşle</span>
+                    </button>
+                  </div>
+                  <div className="app-card rounded-3xl p-5 space-y-3">
+                    <div className="text-sm font-semibold c-1">Klavye Kısayolları</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      {[
+                        ['Ctrl + K', 'Hızlı arama kutusuna odaklan'],
+                        ['Ctrl + I', 'XML İçe Aktar ekranını aç'],
+                        ['Ctrl + R', 'Rapor Oluştur penceresini aç'],
+                        ['Ctrl + ,', 'Ayarlar ekranını aç'],
+                        ['Esc', 'Açık pencereyi kapat veya geri dön'],
+                      ].map(([k, d]) => (
+                        <div key={k} className="app-subtle rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                          <span className="c-2">{d}</span>
+                          <kbd className="px-2 py-0.5 rounded-md app-card font-semibold c-1">{k}</kbd>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </>
@@ -1581,7 +2309,7 @@ export default function App() {
                       <div>
                         <div className="text-sm font-medium c-1">Güncellemelerde Veri Koruması</div>
                         <div className="text-xs c-3">
-                          Veritabanı, özel gruplar ve kanallar kullanıcı klasöründe güvenle saklanır
+                          Veritabanı, logolar, kişi fotoğrafları ve gruplar kullanıcı klasöründe saklanır
                         </div>
                       </div>
                       <span
@@ -1595,7 +2323,7 @@ export default function App() {
                       <div>
                         <div className="text-sm font-medium c-1">Tam Yedek Al veya Geri Yükle</div>
                         <div className="text-xs c-3">
-                          Tüm arşivi, grupları ve kanalları başka bilgisayara tek dosya ile taşıyın
+                          Tüm arşivi, grupları ve görselleri başka bilgisayara tek dosya ile taşıyın
                         </div>
                       </div>
                       <div className="flex gap-2">
@@ -1634,6 +2362,8 @@ export default function App() {
     );
   };
 
+  const reportMeta = buildReportMeta(reportPersonFilter);
+
   return (
     <div className={`app-canvas transition-colors ${dark ? 'mode-dark' : 'mode-light'}`}>
       {screen === 'wizard' && renderWizard()}
@@ -1642,10 +2372,33 @@ export default function App() {
       {screen === 'groups' && renderGroups()}
       {screen === 'database' && renderDatabase()}
       {screen === 'settings' && renderSettings()}
+      {screen === 'pdf_preview' && renderPdfPreview()}
+
+      {settings && (
+        <ReportModal
+          open={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          defaultFilenameBase={reportMeta.filenameBase}
+          reportTitle={reportMeta.title}
+          category={category}
+          personFilter={reportPersonFilter}
+          includeDetail={settings.include_detail_sheet}
+          onChangeIncludeDetail={async (v) => {
+            await api.updateSetting('include_detail_sheet', v ? 'true' : 'false');
+            setSettings({ ...settings, include_detail_sheet: v });
+          }}
+          columns={settings.report_columns}
+          onChangeColumns={saveReportColumns}
+          onRunExport={handleRunExport}
+          activeChannel={singleActiveChannel}
+          dashboard={dashboard}
+          activeGroup={groups.find((g) => g.id === selectedGroupId) ?? null}
+        />
+      )}
 
       {toastMsg && (
         <div
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl text-xs font-medium text-white shadow-xl"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl text-xs font-medium text-white shadow-xl no-print"
           style={{ background: '#1d1d1f' }}
         >
           {toastMsg}

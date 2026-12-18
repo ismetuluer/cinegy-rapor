@@ -11,9 +11,9 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::models::{
-    AppSettings, ArchivePack, CameraEntry, ChannelConfig, ClipRecord, DashboardQuery,
-    DashboardResponse, DatabaseQuery, ExportRequest, ImportResult, PersonDetailResponse,
-    PersonGroup,
+    AppSettings, ArchivePack, BulkPhotoResult, CameraEntry, ChannelConfig, ClipRecord,
+    DashboardQuery, DashboardResponse, DatabaseQuery, ExportRequest, GroupSuggestion,
+    ImportResult, PersonDetailResponse, PersonGroup,
 };
 
 pub struct AppState {
@@ -89,6 +89,35 @@ fn cmd_add_channel(
 }
 
 #[tauri::command]
+fn cmd_set_channel_logo(
+    state: State<'_, AppState>,
+    channel_id: i64,
+    image_path: String,
+) -> Result<String, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::set_channel_logo(&conn, channel_id, &image_path)
+}
+
+#[tauri::command]
+fn cmd_set_person_photo(
+    state: State<'_, AppState>,
+    person_name: String,
+    image_path: String,
+) -> Result<String, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::set_person_photo(&conn, &person_name, &image_path)
+}
+
+#[tauri::command]
+fn cmd_import_photo_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> Result<BulkPhotoResult, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::import_photo_folder(&conn, &folder_path)
+}
+
+#[tauri::command]
 fn cmd_toggle_channel(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     db::toggle_channel(&conn, id).map_err(|e| e.to_string())
@@ -137,6 +166,23 @@ fn cmd_delete_camera(state: State<'_, AppState>, code: String) -> Result<(), Str
 fn cmd_list_groups(state: State<'_, AppState>) -> Result<Vec<PersonGroup>, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     db::list_groups(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_suggest_groups(state: State<'_, AppState>) -> Result<Vec<GroupSuggestion>, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::suggest_groups(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_apply_group_suggestion(
+    state: State<'_, AppState>,
+    group_name: String,
+    color: String,
+    members: Vec<String>,
+) -> Result<PersonGroup, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::apply_group_suggestion(&conn, &group_name, &color, &members)
 }
 
 #[tauri::command]
@@ -190,9 +236,9 @@ fn cmd_delete_archive(state: State<'_, AppState>, id: i64) -> Result<(), String>
 }
 
 #[tauri::command]
-fn cmd_export_excel(state: State<'_, AppState>, req: ExportRequest) -> Result<String, String> {
+fn cmd_export_report(state: State<'_, AppState>, req: ExportRequest) -> Result<String, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    excel::export_excel(&conn, &req)
+    excel::export_report(&conn, &req)
 }
 
 #[tauri::command]
@@ -211,7 +257,6 @@ fn cmd_restore_database(state: State<'_, AppState>, src_path: String) -> Result<
         .query_row("SELECT COUNT(*) FROM clips", [], |r| r.get(0))
         .map_err(|_| "Seçilen dosya geçerli bir Cinegy Rapor veritabanı değil".to_string())?;
     drop(test);
-    // Replace active database
     let tmp_conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     let old = std::mem::replace(&mut *conn, tmp_conn);
     drop(old);
@@ -240,6 +285,9 @@ pub fn run() {
             cmd_query_database,
             cmd_list_channels,
             cmd_add_channel,
+            cmd_set_channel_logo,
+            cmd_set_person_photo,
+            cmd_import_photo_folder,
             cmd_toggle_channel,
             cmd_delete_channel,
             cmd_list_cameras,
@@ -247,6 +295,8 @@ pub fn run() {
             cmd_update_camera,
             cmd_delete_camera,
             cmd_list_groups,
+            cmd_suggest_groups,
+            cmd_apply_group_suggestion,
             cmd_create_group,
             cmd_delete_group,
             cmd_toggle_group_member,
@@ -254,7 +304,7 @@ pub fn run() {
             cmd_list_archives,
             cmd_toggle_archive,
             cmd_delete_archive,
-            cmd_export_excel,
+            cmd_export_report,
             cmd_backup_database,
             cmd_restore_database,
         ])
@@ -268,45 +318,97 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn test_parse_real_yurt_xmls() {
-        let yurt_dir = Path::new("..").join("..").join("yurt");
-        if !yurt_dir.exists() {
+    fn test_real_ocak_session_merging_and_suggestions() {
+        let ocak = Path::new("..").join("..").join("ahaber-ocak.xml");
+        if !ocak.exists() {
             return;
         }
-        let tmp = std::env::temp_dir().join("cinegy_test_archive.db");
+        let tmp = std::env::temp_dir().join("cinegy_v2_ocak_test.db");
         let _ = fs::remove_file(&tmp);
         let mut conn = db::init_db(&tmp).unwrap();
         let res = parser::import_xml_paths(
             &mut conn,
-            &[yurt_dir.to_string_lossy().to_string()],
-            Some("Yurt Test".into()),
+            &[ocak.to_string_lossy().to_string()],
+            Some("Ocak Test".into()),
         )
         .unwrap();
-        println!("Import result: {:?}", res);
-        assert!(res.files_processed >= 17);
-        assert!(res.clips_added > 2500);
-        assert!(res.clips_skipped_duplicate > 1500);
-        assert!(res.cameras_detected > 5);
+        println!("Ocak import: {:?}", res);
 
-        let dash = db::query_dashboard(
+        // 1. Check KEMAL OLÇAR merged guest sessions
+        let konuk_dash = db::query_dashboard(
             &conn,
             &DashboardQuery {
-                category: "canli".into(),
+                category: "konuk".into(),
                 channels: vec!["A Haber".into()],
                 year: "2026".into(),
                 group_id: None,
                 search: "".into(),
                 hide_field_feeds: true,
+                merge_consecutive_sessions: true,
             },
         )
         .unwrap();
-        println!("Dashboard grand_total={}, people={}, programs={}", dash.grand_total, dash.people.len(), dash.programs.len());
-        if let Some(ata) = dash.people.iter().find(|p| p.name.contains("ATA GÜNDÜZ")) {
-            println!("ATA GÜNDÜZ KURŞUN deduplicated total: {}, counts: {:?}", ata.total, ata.counts);
+        if let Some(kemal) = konuk_dash.people.iter().find(|p| p.name.contains("KEMAL OLÇAR")) {
+            println!("KEMAL OLÇAR merged sessions: {}", kemal.total);
+            assert!(kemal.total <= 25, "Expected merged guest sessions <= 25, got {}", kemal.total);
         }
-        assert!(dash.grand_total > 3000);
-        assert!(!dash.programs.is_empty());
 
+        // 2. Check TAHİR İNAN İLE GECE AJANSI merged presenter broadcasts
+        let sunucu_dash = db::query_dashboard(
+            &conn,
+            &DashboardQuery {
+                category: "sunucu".into(),
+                channels: vec!["A Haber".into()],
+                year: "2026".into(),
+                group_id: None,
+                search: "".into(),
+                hide_field_feeds: true,
+                merge_consecutive_sessions: true,
+            },
+        )
+        .unwrap();
+        if let Some(tahir) = sunucu_dash
+            .programs
+            .iter()
+            .find(|p| p.presenter.contains("TAHİR İNAN") && p.program_name.contains("GECE"))
+        {
+            println!("TAHİR İNAN GECE AJANSI merged broadcasts: {}", tahir.broadcasts);
+            assert!(tahir.broadcasts <= 31, "Expected <= 31 broadcasts in Jan, got {}", tahir.broadcasts);
+        }
+
+        // 3. Check smart group suggestions
+        let suggestions = db::suggest_groups(&conn).unwrap();
+        println!("Smart group suggestions: {:?}", suggestions.iter().map(|s| (&s.group_name, s.members.len())).collect::<Vec<_>>());
+        assert!(suggestions.len() >= 3);
+
+        // 4. Test Word (.docx) export
+        let docx_path = std::env::temp_dir().join("cinegy_v2_test.docx");
+        let _ = fs::remove_file(&docx_path);
+        excel::export_report(
+            &conn,
+            &ExportRequest {
+                output_path: docx_path.to_string_lossy().to_string(),
+                format: "docx".into(),
+                report_title: "A Haber Ocak 2026 Konuk Raporu".into(),
+                query: DashboardQuery {
+                    category: "konuk".into(),
+                    channels: vec!["A Haber".into()],
+                    year: "2026".into(),
+                    group_id: None,
+                    search: "".into(),
+                    hide_field_feeds: true,
+                    merge_consecutive_sessions: true,
+                },
+                person_filter: None,
+                include_detail: false,
+                include_programs: false,
+                columns: models::ReportColumnsConfig::default(),
+            },
+        )
+        .unwrap();
+        assert!(docx_path.exists());
+
+        let _ = fs::remove_file(&docx_path);
         let _ = fs::remove_file(&tmp);
     }
 }

@@ -1,14 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use regex::Regex;
 use rusqlite::{params, Connection, Result as SqlResult};
+use walkdir::WalkDir;
 
 use crate::models::{
-    AppSettings, ArchivePack, CameraEntry, CategoryCount, ChannelConfig, ClipRecord,
-    DashboardQuery, DashboardResponse, DatabaseQuery, PersonDetailResponse, PersonGroup,
-    PersonSummary, ProgramSummary,
+    AppSettings, ArchivePack, BulkPhotoResult, CameraEntry, CategoryCount, ChannelConfig,
+    ClipRecord, DashboardQuery, DashboardResponse, DashboardWidget, DatabaseQuery,
+    GroupSuggestion, PersonDetailResponse, PersonGroup, PersonSummary, ProgramSummary,
+    ReportColumnsConfig,
 };
+use crate::parser::compute_abs_minutes;
 
 pub fn app_data_dir() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -19,6 +24,32 @@ pub fn app_data_dir() -> PathBuf {
 
 pub fn default_db_path() -> PathBuf {
     app_data_dir().join("archive.db")
+}
+
+fn default_summary_cards() -> Vec<String> {
+    vec![
+        "canli".into(),
+        "sunucu".into(),
+        "konuk".into(),
+        "roportaj".into(),
+    ]
+}
+
+fn default_widgets() -> Vec<DashboardWidget> {
+    vec![
+        DashboardWidget {
+            id: "w_main_chart".into(),
+            kind: "area".into(),
+            title: "Aylık Yayın Akışı".into(),
+            span: "wide".into(),
+        },
+        DashboardWidget {
+            id: "w_top5".into(),
+            kind: "top5".into(),
+            title: "Öne Çıkanlar".into(),
+            span: "narrow".into(),
+        },
+    ]
 }
 
 pub fn init_db(path: &Path) -> SqlResult<Connection> {
@@ -52,6 +83,7 @@ pub fn init_db(path: &Path) -> SqlResult<Connection> {
             year INTEGER NOT NULL DEFAULT 0,
             month INTEGER NOT NULL DEFAULT 0,
             start_time TEXT NOT NULL DEFAULT '',
+            abs_minutes INTEGER NOT NULL DEFAULT 0,
             duration_sec INTEGER NOT NULL DEFAULT 0,
             presenter TEXT NOT NULL DEFAULT '',
             program_name TEXT NOT NULL DEFAULT '',
@@ -87,7 +119,13 @@ pub fn init_db(path: &Path) -> SqlResult<Connection> {
             pattern TEXT NOT NULL,
             desc_text TEXT NOT NULL DEFAULT '',
             active INTEGER NOT NULL DEFAULT 0,
-            color TEXT NOT NULL DEFAULT 'blue'
+            color TEXT NOT NULL DEFAULT 'blue',
+            logo_data TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS person_photos (
+            person_name TEXT PRIMARY KEY,
+            photo_data TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS cameras (
@@ -117,8 +155,57 @@ pub fn init_db(path: &Path) -> SqlResult<Connection> {
         ",
     )?;
 
+    // Safe v1 -> v2 schema migrations (ignore if columns already exist)
+    let _ = conn.execute("ALTER TABLE clips ADD COLUMN abs_minutes INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE channels ADD COLUMN logo_data TEXT NOT NULL DEFAULT ''", []);
+
+    // Backfill abs_minutes for clips imported under v1.0.0
+    backfill_abs_minutes(&conn)?;
     seed_defaults(&conn)?;
     Ok(conn)
+}
+
+fn backfill_abs_minutes(conn: &Connection) -> SqlResult<()> {
+    let missing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM clips WHERE abs_minutes = 0 AND year > 0",
+        [],
+        |r| r.get(0),
+    )?;
+    if missing == 0 {
+        return Ok(());
+    }
+    let time_rx = Regex::new(r"\b(\d{2}:\d{2}:\d{2})\b").unwrap();
+    let mut stmt = conn.prepare("SELECT id, date_str, clip_name FROM clips WHERE abs_minutes = 0 AND year > 0")?;
+    let rows: Vec<(i64, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (id, date_str, clip_name) in rows {
+        let parts: Vec<&str> = date_str.split('.').collect();
+        if parts.len() == 3 {
+            if let (Ok(d), Ok(m), Ok(y)) = (
+                parts[0].parse::<i64>(),
+                parts[1].parse::<i64>(),
+                parts[2].parse::<i64>(),
+            ) {
+                let all_times: Vec<String> = time_rx
+                    .captures_iter(&clip_name)
+                    .filter_map(|c| c.get(1).map(|t| t.as_str().to_string()))
+                    .collect();
+                let sub = if all_times.len() >= 2 {
+                    all_times[1].clone()
+                } else {
+                    all_times.first().cloned().unwrap_or_default()
+                };
+                let abs_m = compute_abs_minutes(y, m, d, &sub);
+                let _ = conn.execute(
+                    "UPDATE clips SET abs_minutes = ?1, start_time = ?2 WHERE id = ?3",
+                    params![abs_m, sub, id],
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn seed_defaults(conn: &Connection) -> SqlResult<()> {
@@ -135,17 +222,26 @@ fn seed_defaults(conn: &Connection) -> SqlResult<()> {
         ];
         for (name, pattern, desc, active, color) in defaults {
             conn.execute(
-                "INSERT OR IGNORE INTO channels (name, pattern, desc_text, active, color) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO channels (name, pattern, desc_text, active, color, logo_data) VALUES (?1, ?2, ?3, ?4, ?5, '')",
                 params![name, pattern, desc, active, color],
             )?;
         }
     }
 
+    let cards_json = serde_json::to_string(&default_summary_cards()).unwrap();
+    let widgets_json = serde_json::to_string(&default_widgets()).unwrap();
+    let cols_json = serde_json::to_string(&ReportColumnsConfig::default()).unwrap();
+
     let settings = [
         ("hide_field_feeds", "true"),
         ("include_detail_sheet", "true"),
+        ("merge_consecutive_sessions", "true"),
+        ("session_gap_minutes", "210"),
         ("default_year", "2026"),
         ("theme", "light"),
+        ("visible_summary_cards", cards_json.as_str()),
+        ("dashboard_widgets", widgets_json.as_str()),
+        ("report_columns", cols_json.as_str()),
     ];
     for (k, v) in settings {
         conn.execute(
@@ -164,12 +260,41 @@ pub fn get_settings(conn: &Connection, db_path: &Path) -> SqlResult<AppSettings>
     for row in rows.flatten() {
         map.insert(row.0, row.1);
     }
+
+    let visible_summary_cards = map
+        .get("visible_summary_cards")
+        .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(default_summary_cards);
+
+    let dashboard_widgets = map
+        .get("dashboard_widgets")
+        .and_then(|s| serde_json::from_str::<Vec<DashboardWidget>>(s).ok())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(default_widgets);
+
+    let report_columns = map
+        .get("report_columns")
+        .and_then(|s| serde_json::from_str::<ReportColumnsConfig>(s).ok())
+        .unwrap_or_default();
+
     Ok(AppSettings {
         hide_field_feeds: map.get("hide_field_feeds").map(|v| v == "true").unwrap_or(true),
         include_detail_sheet: map.get("include_detail_sheet").map(|v| v == "true").unwrap_or(true),
+        merge_consecutive_sessions: map
+            .get("merge_consecutive_sessions")
+            .map(|v| v == "true")
+            .unwrap_or(true),
+        session_gap_minutes: map
+            .get("session_gap_minutes")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(210),
         default_year: map.get("default_year").cloned().unwrap_or_else(|| "2026".to_string()),
         theme: map.get("theme").cloned().unwrap_or_else(|| "light".to_string()),
         db_path: db_path.to_string_lossy().to_string(),
+        visible_summary_cards,
+        dashboard_widgets,
+        report_columns,
     })
 }
 
@@ -181,9 +306,29 @@ pub fn update_setting(conn: &Connection, key: &str, value: &str) -> SqlResult<()
     Ok(())
 }
 
+fn read_image_as_data_url(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Görsel okunamadı: {}", e))?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("Görsel boyutu 2 MB'den küçük olmalıdır".into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "image/png",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:{};base64,{}", mime, b64))
+}
+
 pub fn list_channels(conn: &Connection) -> SqlResult<Vec<ChannelConfig>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, pattern, desc_text, active, color FROM channels ORDER BY id ASC",
+        "SELECT id, name, pattern, desc_text, active, color, logo_data FROM channels ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(ChannelConfig {
@@ -193,6 +338,7 @@ pub fn list_channels(conn: &Connection) -> SqlResult<Vec<ChannelConfig>> {
             desc_text: r.get(3)?,
             active: r.get::<_, i64>(4)? != 0,
             color: r.get(5)?,
+            logo_data: r.get(6)?,
         })
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
@@ -219,7 +365,7 @@ pub fn add_channel(conn: &Connection, name: &str, pattern: &str, desc_text: &str
         return Err(format!("{} kanalı zaten mevcut", clean_name));
     }
     conn.execute(
-        "INSERT INTO channels (name, pattern, desc_text, active, color) VALUES (?1, ?2, ?3, 1, 'blue')",
+        "INSERT INTO channels (name, pattern, desc_text, active, color, logo_data) VALUES (?1, ?2, ?3, 1, 'blue', '')",
         params![clean_name, clean_pattern, desc_text.trim()],
     )
     .map_err(|e| e.to_string())?;
@@ -231,7 +377,117 @@ pub fn add_channel(conn: &Connection, name: &str, pattern: &str, desc_text: &str
         desc_text: desc_text.trim().to_string(),
         active: true,
         color: "blue".to_string(),
+        logo_data: String::new(),
     })
+}
+
+pub fn set_channel_logo(conn: &Connection, channel_id: i64, image_path: &str) -> Result<String, String> {
+    let data_url = if image_path.trim().is_empty() {
+        String::new()
+    } else {
+        read_image_as_data_url(Path::new(image_path))?
+    };
+    conn.execute(
+        "UPDATE channels SET logo_data = ?1 WHERE id = ?2",
+        params![data_url, channel_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(data_url)
+}
+
+pub fn set_person_photo(conn: &Connection, person_name: &str, image_path: &str) -> Result<String, String> {
+    let data_url = if image_path.trim().is_empty() {
+        String::new()
+    } else {
+        read_image_as_data_url(Path::new(image_path))?
+    };
+    if data_url.is_empty() {
+        conn.execute(
+            "DELETE FROM person_photos WHERE person_name = ?1",
+            params![person_name],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        conn.execute(
+            "INSERT INTO person_photos (person_name, photo_data) VALUES (?1, ?2) ON CONFLICT(person_name) DO UPDATE SET photo_data = excluded.photo_data",
+            params![person_name, data_url],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(data_url)
+}
+
+fn normalize_tr(s: &str) -> String {
+    s.replace('İ', "i")
+        .replace('I', "i")
+        .replace('ı', "i")
+        .replace('Ğ', "g")
+        .replace('ğ', "g")
+        .replace('Ü', "u")
+        .replace('ü', "u")
+        .replace('Ş', "s")
+        .replace('ş', "s")
+        .replace('Ö', "o")
+        .replace('ö', "o")
+        .replace('Ç', "c")
+        .replace('ç', "c")
+        .to_lowercase()
+        .replace(['_', '-', '.'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn import_photo_folder(conn: &Connection, folder_path: &str) -> Result<BulkPhotoResult, String> {
+    let known = list_all_known_people(conn).map_err(|e| e.to_string())?;
+    let norm_to_exact: HashMap<String, String> = known
+        .into_iter()
+        .map(|(name, _, _)| (normalize_tr(&name), name))
+        .collect();
+
+    let mut total_files = 0usize;
+    let mut matched = 0usize;
+
+    for entry in WalkDir::new(folder_path).max_depth(2).into_iter().flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let ext = entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+            continue;
+        }
+        total_files += 1;
+        let stem = entry.path().file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let norm_stem = normalize_tr(stem);
+        if let Some(exact_name) = norm_to_exact.get(&norm_stem) {
+            if let Ok(data_url) = read_image_as_data_url(entry.path()) {
+                let _ = conn.execute(
+                    "INSERT INTO person_photos (person_name, photo_data) VALUES (?1, ?2) ON CONFLICT(person_name) DO UPDATE SET photo_data = excluded.photo_data",
+                    params![exact_name, data_url],
+                );
+                matched += 1;
+            }
+        }
+    }
+
+    Ok(BulkPhotoResult { matched, total_files })
+}
+
+fn load_photo_map(conn: &Connection) -> SqlResult<HashMap<String, String>> {
+    let mut map = HashMap::new();
+    let mut stmt = conn.prepare("SELECT person_name, photo_data FROM person_photos")?;
+    for row in stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .flatten()
+    {
+        map.insert(row.0, row.1);
+    }
+    Ok(map)
 }
 
 pub fn toggle_channel(conn: &Connection, id: i64) -> SqlResult<()> {
@@ -358,6 +614,192 @@ pub fn create_group(conn: &Connection, name: &str, color: &str) -> Result<Person
     })
 }
 
+pub fn apply_group_suggestion(
+    conn: &Connection,
+    group_name: &str,
+    color: &str,
+    members: &[String],
+) -> Result<PersonGroup, String> {
+    let existing_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM person_groups WHERE LOWER(name) = LOWER(?1)",
+            params![group_name.trim()],
+            |r| r.get(0),
+        )
+        .ok();
+    let group_id = match existing_id {
+        Some(id) => id,
+        None => {
+            conn.execute(
+                "INSERT INTO person_groups (name, color) VALUES (?1, ?2)",
+                params![group_name.trim(), color],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.last_insert_rowid()
+        }
+    };
+    for m in members {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO person_group_members (group_id, person_name) VALUES (?1, ?2)",
+            params![group_id, m],
+        );
+    }
+    let groups = list_groups(conn).map_err(|e| e.to_string())?;
+    groups
+        .into_iter()
+        .find(|g| g.id == group_id)
+        .ok_or_else(|| "Grup bulunamadı".into())
+}
+
+pub fn suggest_groups(conn: &Connection) -> SqlResult<Vec<GroupSuggestion>> {
+    let istanbul_keys = [
+        "İSTANBUL", "ISTANBUL", "ŞİLE", "PENDİK", "FATİH", "KADIKÖY", "BEYOĞLU",
+        "BEŞİKTAŞ", "ÜSKÜDAR", "BAKIRKÖY", "ESENLER", "SULTANGAZİ", "ŞİŞLİ", "TERKOS",
+    ];
+    let yurt_cities = [
+        "DİYARBAKIR", "DIYARBAKIR", "GAZİANTEP", "GAZIANTEP", "KONYA", "İZMİR", "IZMIR",
+        "ANTALYA", "ERZURUM", "ADANA", "VAN", "TRABZON", "BURSA", "ULUDAĞ", "MALATYA",
+        "BALIKESİR", "SAMSUN", "KAYSERİ", "ERCİYES", "MERSİN", "HATAY", "ŞANLIURFA", "URFA",
+        "KAHRAMANMARAŞ", "MARAŞ", "AFYONKARAHİSAR", "AFYON", "DENİZLİ", "RİZE", "MARMARİS",
+        "BODRUM", "MUĞLA", "MANİSA", "MARDİN", "BİTLİS", "GİRESUN", "OSMANİYE", "KASTAMONU",
+        "ÇORUM", "TOKAT", "SİVAS", "EDİRNE", "ÇANAKKALE", "NİĞDE", "NEVŞEHİR", "ISPARTA",
+        "BARTIN", "KOCAELİ", "SAKARYA", "ESKİŞEHİR", "ZONGULDAK", "ELAZIĞ", "ŞIRNAK", "IĞDIR",
+    ];
+    let dis_places = [
+        "ABD", "WASHINGTON", "NEW", "İRAN", "IRAN", "TAHRAN", "AMSTERDAM", "HOLLANDA",
+        "İNGİLTERE", "LONDRA", "FRANSA", "PARİS", "ALMANYA", "BERLİN", "YUNANİSTAN", "ATİNA",
+        "RUSYA", "MOSKOVA", "ÇİN", "PEKİN", "PAKİSTAN", "İSLAMABAD", "İTALYA", "ROMA",
+        "LÜBNAN", "BEYRUT", "SURİYE", "ŞAM", "HALEP", "KUDÜS", "İSRAİL", "GAZZE", "SIRBİSTAN",
+        "BELGRAD", "AZERBAYCAN", "BAKÜ", "KOSOVA", "PRİŞTİNE", "BELÇİKA", "BRÜKSEL", "İSPANYA",
+        "MADRİD", "UKRAYNA", "KİEV", "MISIR", "KAHİRE", "KATAR", "DOHA", "IRAK", "BAĞDAT",
+        "GİRNE", "LEFKOŞA", "KKTC",
+    ];
+
+    let mut stmt = conn.prepare(
+        "SELECT a.person_name, a.role, a.location, a.snippet
+         FROM appearances a
+         JOIN clips c ON c.id = a.clip_id
+         JOIN archives ar ON ar.id = c.archive_id
+         WHERE ar.active = 1",
+    )?;
+
+    // Track per-person location counts and whether simultane appeared
+    let mut person_locs: HashMap<String, HashMap<String, i64>> = HashMap::new();
+    let mut simultane_set: HashSet<String> = HashSet::new();
+    let mut live_people: HashSet<String> = HashSet::new();
+
+    for row in stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .flatten()
+    {
+        let (person, role, loc, snip) = row;
+        let hay = format!("{} {} {}", person.to_uppercase(), loc.to_uppercase(), snip.to_uppercase());
+        if hay.contains("SİMULTANE") || hay.contains("SIMULTANE") || hay.contains("TERCÜMAN") {
+            simultane_set.insert(person.clone());
+        }
+        if role == "Canlı Bağlantı" || role == "Telefon Bağlantısı" || role == "M-Muhabir" {
+            live_people.insert(person.clone());
+            if !loc.is_empty() {
+                *person_locs.entry(person).or_default().entry(loc.to_uppercase()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let mut istanbul = Vec::new();
+    let mut ankara = Vec::new();
+    let mut yurt = Vec::new();
+    let mut dis = Vec::new();
+
+    for person in live_people {
+        let Some(locs) = person_locs.get(&person) else { continue };
+        let mut ist_c = 0i64;
+        let mut ank_c = 0i64;
+        let mut yurt_c = 0i64;
+        let mut dis_c = 0i64;
+        for (loc, cnt) in locs {
+            if istanbul_keys.iter().any(|k| loc.contains(k)) {
+                ist_c += cnt;
+            } else if loc.contains("ANKARA") {
+                ank_c += cnt;
+            } else if dis_places.iter().any(|k| loc.contains(k)) {
+                dis_c += cnt;
+            } else if yurt_cities.iter().any(|k| loc.contains(k)) {
+                yurt_c += cnt;
+            }
+        }
+        let max_v = ist_c.max(ank_c).max(yurt_c).max(dis_c);
+        if max_v == 0 {
+            continue;
+        }
+        if dis_c == max_v {
+            dis.push(person);
+        } else if ist_c == max_v {
+            istanbul.push(person);
+        } else if ank_c == max_v {
+            ankara.push(person);
+        } else {
+            yurt.push(person);
+        }
+    }
+
+    istanbul.sort();
+    ankara.sort();
+    yurt.sort();
+    dis.sort();
+    let mut sim: Vec<String> = simultane_set.into_iter().collect();
+    sim.sort();
+
+    let mut out = Vec::new();
+    if !istanbul.is_empty() {
+        out.push(GroupSuggestion {
+            group_name: "İstanbul Haber".into(),
+            color: "blue".into(),
+            reason: "İstanbul ve ilçelerinden bağlanan muhabirler".into(),
+            members: istanbul,
+        });
+    }
+    if !ankara.is_empty() {
+        out.push(GroupSuggestion {
+            group_name: "Ankara Haber".into(),
+            color: "amber".into(),
+            reason: "Ankara merkez bağlantısı yapan muhabirler".into(),
+            members: ankara,
+        });
+    }
+    if !yurt.is_empty() {
+        out.push(GroupSuggestion {
+            group_name: "Yurt Haber".into(),
+            color: "teal".into(),
+            reason: "Türkiye genelindeki bölge ve il muhabirleri".into(),
+            members: yurt,
+        });
+    }
+    if !dis.is_empty() {
+        out.push(GroupSuggestion {
+            group_name: "Dış Haber".into(),
+            color: "red".into(),
+            reason: "Yurt dışı şehir ve ülkelerden bağlanan muhabirler".into(),
+            members: dis,
+        });
+    }
+    if !sim.is_empty() {
+        out.push(GroupSuggestion {
+            group_name: "Simultane".into(),
+            color: "indigo".into(),
+            reason: "Açıklamalarında simultane veya tercüman geçen kişiler".into(),
+            members: sim,
+        });
+    }
+    Ok(out)
+}
+
 pub fn delete_group(conn: &Connection, id: i64) -> SqlResult<()> {
     conn.execute("DELETE FROM person_groups WHERE id = ?1", params![id])?;
     Ok(())
@@ -393,7 +835,7 @@ pub fn list_all_known_people(conn: &Connection) -> SqlResult<Vec<(String, String
          WHERE ar.active = 1
          GROUP BY a.person_name
          ORDER BY cnt DESC, a.person_name ASC
-         LIMIT 500",
+         LIMIT 600",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.filter_map(|r| r.ok()).collect())
@@ -429,19 +871,6 @@ pub fn delete_archive(conn: &Connection, id: i64) -> SqlResult<()> {
     Ok(())
 }
 
-pub fn role_for_category(category: &str) -> Option<&'static str> {
-    match category {
-        "canli" => Some("Canlı Bağlantı"),
-        "telefon" => Some("Telefon Bağlantısı"),
-        "konuk" => Some("Stüdyo Konuğu"),
-        "konuk_canli" => Some("Konuk Canlı Bağlantı"),
-        "roportaj" => Some("Yakın Plan Röportaj"),
-        "mk" => Some("M/K"),
-        "bant" => Some("Bant"),
-        _ => None,
-    }
-}
-
 fn clip_passes_filters(
     channel: &str,
     camera_code: &str,
@@ -468,7 +897,38 @@ fn clip_passes_filters(
     true
 }
 
+/// Merge consecutive hourly clip timestamps (within gap_min) into distinct broadcast sessions.
+/// Returns the indices of session-representative entries.
+fn keep_session_starts(mut items: Vec<(i64, usize)>, gap_min: i64) -> HashSet<usize> {
+    items.sort_by_key(|(t, _)| *t);
+    let mut kept = HashSet::new();
+    let mut last_t: Option<i64> = None;
+    for (t, idx) in items {
+        match last_t {
+            None => {
+                kept.insert(idx);
+                last_t = Some(t);
+            }
+            Some(prev) => {
+                if t - prev > gap_min {
+                    kept.insert(idx);
+                }
+                last_t = Some(t);
+            }
+        }
+    }
+    kept
+}
+
 pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<DashboardResponse> {
+    let gap_min: i64 = conn
+        .query_row("SELECT value FROM app_settings WHERE key = 'session_gap_minutes'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(210);
+
     let total_clips_in_db: i64 = conn.query_row(
         "SELECT COUNT(*) FROM clips c JOIN archives ar ON ar.id = c.archive_id WHERE ar.active = 1",
         [],
@@ -488,7 +948,6 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
         .filter_map(|r| r.ok())
         .collect();
 
-    // Excluded cameras map
     let mut excluded_cameras = HashMap::new();
     let mut cam_stmt = conn.prepare("SELECT code, excluded FROM cameras")?;
     for row in cam_stmt
@@ -498,8 +957,8 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
         excluded_cameras.insert(row.0, row.1);
     }
 
-    // Group members map
     let groups = list_groups(conn)?;
+    let photo_map = load_photo_map(conn)?;
     let mut person_to_groups: HashMap<String, Vec<String>> = HashMap::new();
     let mut allowed_group_members: Option<Vec<String>> = None;
     for g in &groups {
@@ -511,73 +970,161 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
         }
     }
 
-    // Scan active clips for category counts, programs, and appearances
-    let mut cat_map: HashMap<&'static str, i64> = HashMap::new();
-    let mut prog_acc: HashMap<(String, String), (i64, i64, i64, i64)> = HashMap::new();
-
-    // Map clip_id -> (year, month, channel, camera_code, presenter, program, duration_sec, raw_desc)
-    let mut valid_clips: HashMap<i64, (i64, i64, String, String, String, String, i64)> = HashMap::new();
+    // Load active filtered clips
+    // (cid, year, month, abs_min, duration_sec, presenter, program)
+    let mut valid_clips: HashMap<i64, (i64, i64, i64, i64, String, String)> = HashMap::new();
     let mut cstmt = conn.prepare(
-        "SELECT c.id, c.year, c.month, c.channel, c.camera_code, c.presenter, c.program_name, c.duration_sec
+        "SELECT c.id, c.year, c.month, c.abs_minutes, c.channel, c.camera_code, c.presenter, c.program_name, c.duration_sec
          FROM clips c
          JOIN archives ar ON ar.id = c.archive_id
          WHERE ar.active = 1",
     )?;
-    let clip_rows = cstmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, i64>(7)?,
-        ))
-    })?;
 
-    for row in clip_rows.flatten() {
-        let (cid, year, month, channel, cam, presenter, program, dur) = row;
+    let mut prog_clip_times: HashMap<(String, String), Vec<(i64, i64, i64)>> = HashMap::new(); // (abs_min, month, dur)
+    for row in cstmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })?
+        .flatten()
+    {
+        let (cid, year, month, abs_min, channel, cam, presenter, program, dur) = row;
         if !clip_passes_filters(&channel, &cam, year, query, &excluded_cameras) {
             continue;
         }
         if !presenter.is_empty() && !program.is_empty() {
-            let entry = prog_acc.entry((presenter.clone(), program.clone())).or_insert((0, 0, 0, 0));
-            entry.0 += 1;
-            entry.3 += dur;
-            *cat_map.entry("sunucu").or_insert(0) += 1;
+            prog_clip_times
+                .entry((presenter.clone(), program.clone()))
+                .or_default()
+                .push((abs_min, month, dur));
         }
-        valid_clips.insert(cid, (year, month, channel, cam, presenter, program, dur));
+        valid_clips.insert(cid, (year, month, abs_min, dur, presenter, program));
     }
 
+    // Compute Presenter & Program session counts (merging consecutive hourly blocks!)
+    let mut cat_map: HashMap<&'static str, i64> = HashMap::new();
+    let mut prog_acc: HashMap<(String, String), (i64, i64, i64, i64)> = HashMap::new();
+    let mut prog_monthly = [0i64; 12];
     let search_lower = query.search.trim().to_lowercase();
-    let mut person_acc: HashMap<String, (String, HashMap<String, i64>, [i64; 12])> = HashMap::new();
-    let mut monthly_totals = [0i64; 12];
 
+    for ((pres, prog), items) in prog_clip_times {
+        let total_sec: i64 = items.iter().map(|(_, _, d)| *d).sum();
+        let broadcasts = if query.merge_consecutive_sessions {
+            let indexed: Vec<(i64, usize)> = items.iter().enumerate().map(|(i, (t, _, _))| (*t, i)).collect();
+            let kept = keep_session_starts(indexed, gap_min);
+            for &idx in &kept {
+                let m = items[idx].1;
+                if (1..=12).contains(&m)
+                    && (search_lower.is_empty()
+                        || pres.to_lowercase().contains(&search_lower)
+                        || prog.to_lowercase().contains(&search_lower))
+                {
+                    prog_monthly[(m - 1) as usize] += 1;
+                }
+            }
+            kept.len() as i64
+        } else {
+            for &(_, m, _) in &items {
+                if (1..=12).contains(&m)
+                    && (search_lower.is_empty()
+                        || pres.to_lowercase().contains(&search_lower)
+                        || prog.to_lowercase().contains(&search_lower))
+                {
+                    prog_monthly[(m - 1) as usize] += 1;
+                }
+            }
+            items.len() as i64
+        };
+        *cat_map.entry("sunucu").or_insert(0) += broadcasts;
+        prog_acc.insert((pres, prog), (broadcasts, 0, 0, total_sec));
+    }
+
+    // Load all appearances belonging to valid clips
+    struct RawApp {
+        month: i64,
+        abs_min: i64,
+        person: String,
+        role: String,
+        location: String,
+        snippet: String,
+        presenter: String,
+        program: String,
+    }
+
+    let mut all_apps: Vec<RawApp> = Vec::new();
     let mut astmt = conn.prepare(
         "SELECT a.clip_id, a.person_name, a.role, a.location, a.snippet FROM appearances a",
     )?;
-    let app_rows = astmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-        ))
-    })?;
-
-    for row in app_rows.flatten() {
+    for row in astmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?
+        .flatten()
+    {
         let (cid, person, role, location, snippet) = row;
-        let Some((_year, month, _ch, _cam, presenter, program, _dur)) = valid_clips.get(&cid) else {
-            continue;
-        };
+        if let Some((_y, month, abs_min, _dur, presenter, program)) = valid_clips.get(&cid) {
+            all_apps.push(RawApp {
+                month: *month,
+                abs_min: *abs_min,
+                person,
+                role,
+                location,
+                snippet,
+                presenter: presenter.clone(),
+                program: program.clone(),
+            });
+        }
+    }
 
-        // Category counters
-        match role.as_str() {
+    // Session-deduplicate consecutive hourly guest appearances (Stüdyo Konuğu / Konuk Canlı Bağlantı)
+    let mut skipped_guest_indices: HashSet<usize> = HashSet::new();
+    if query.merge_consecutive_sessions {
+        let mut guest_groups: HashMap<(String, String), Vec<(i64, usize)>> = HashMap::new();
+        for (idx, a) in all_apps.iter().enumerate() {
+            if a.role == "Stüdyo Konuğu" || a.role == "Konuk Canlı Bağlantı" {
+                guest_groups
+                    .entry((a.person.clone(), a.program.clone()))
+                    .or_default()
+                    .push((a.abs_min, idx));
+            }
+        }
+        for (_k, vec) in guest_groups {
+            let kept = keep_session_starts(vec.clone(), gap_min);
+            for (_, idx) in vec {
+                if !kept.contains(&idx) {
+                    skipped_guest_indices.insert(idx);
+                }
+            }
+        }
+    }
+
+    let mut person_acc: HashMap<String, (String, HashMap<String, i64>, [i64; 12])> = HashMap::new();
+    let mut monthly_totals = [0i64; 12];
+
+    for (idx, a) in all_apps.iter().enumerate() {
+        if skipped_guest_indices.contains(&idx) {
+            continue;
+        }
+
+        match a.role.as_str() {
             "Canlı Bağlantı" => {
                 *cat_map.entry("canli").or_insert(0) += 1;
-                if let Some(p) = prog_acc.get_mut(&(presenter.clone(), program.clone())) {
+                if let Some(p) = prog_acc.get_mut(&(a.presenter.clone(), a.program.clone())) {
                     p.1 += 1;
                 }
             }
@@ -586,7 +1133,7 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
             }
             "Stüdyo Konuğu" | "Konuk Canlı Bağlantı" => {
                 *cat_map.entry("konuk").or_insert(0) += 1;
-                if let Some(p) = prog_acc.get_mut(&(presenter.clone(), program.clone())) {
+                if let Some(p) = prog_acc.get_mut(&(a.presenter.clone(), a.program.clone())) {
                     p.2 += 1;
                 }
             }
@@ -599,13 +1146,12 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
             _ => {}
         }
 
-        // Filter by selected category
         let cat_match = match query.category.as_str() {
-            "canli" => role == "Canlı Bağlantı",
-            "telefon" => role == "Telefon Bağlantısı",
-            "konuk" => role == "Stüdyo Konuğu" || role == "Konuk Canlı Bağlantı",
-            "roportaj" => role == "Yakın Plan Röportaj",
-            "mk" => role == "M-Muhabir" || role == "K-Kameraman",
+            "canli" => a.role == "Canlı Bağlantı",
+            "telefon" => a.role == "Telefon Bağlantısı",
+            "konuk" => a.role == "Stüdyo Konuğu" || a.role == "Konuk Canlı Bağlantı",
+            "roportaj" => a.role == "Yakın Plan Röportaj",
+            "mk" => a.role == "M-Muhabir" || a.role == "K-Kameraman",
             "sunucu" => false,
             _ => true,
         };
@@ -613,41 +1159,37 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
             continue;
         }
 
-        // Filter by selected group
         if let Some(ref members) = allowed_group_members {
-            if !members.iter().any(|m| m == &person) {
+            if !members.iter().any(|m| m == &a.person) {
                 continue;
             }
         }
 
-        // Filter by search text
         if !search_lower.is_empty() {
             let hay = format!(
                 "{} {} {} {} {}",
-                person.to_lowercase(),
-                location.to_lowercase(),
-                snippet.to_lowercase(),
-                presenter.to_lowercase(),
-                program.to_lowercase()
+                a.person.to_lowercase(),
+                a.location.to_lowercase(),
+                a.snippet.to_lowercase(),
+                a.presenter.to_lowercase(),
+                a.program.to_lowercase()
             );
             if !hay.contains(&search_lower) {
                 continue;
             }
         }
 
-        let m_idx = if *month >= 1 && *month <= 12 {
-            (*month - 1) as usize
-        } else {
+        if !(1..=12).contains(&a.month) {
             continue;
-        };
-
+        }
+        let m_idx = (a.month - 1) as usize;
         monthly_totals[m_idx] += 1;
         let entry = person_acc
-            .entry(person)
-            .or_insert_with(|| (role.clone(), HashMap::new(), [0i64; 12]));
+            .entry(a.person.clone())
+            .or_insert_with(|| (a.role.clone(), HashMap::new(), [0i64; 12]));
         entry.2[m_idx] += 1;
-        if !location.is_empty() {
-            *entry.1.entry(location).or_insert(0) += 1;
+        if !a.location.is_empty() {
+            *entry.1.entry(a.location.clone()).or_insert(0) += 1;
         }
     }
 
@@ -661,6 +1203,7 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
                 .map(|(l, _)| l)
                 .unwrap_or_default();
             let p_groups = person_to_groups.get(&name).cloned().unwrap_or_default();
+            let photo_data = photo_map.get(&name).cloned().unwrap_or_default();
             PersonSummary {
                 name,
                 role,
@@ -668,6 +1211,7 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
                 counts,
                 total,
                 groups: p_groups,
+                photo_data,
             }
         })
         .collect();
@@ -676,12 +1220,9 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
     let mut programs: Vec<ProgramSummary> = prog_acc
         .into_iter()
         .filter(|((pres, prog), _)| {
-            if search_lower.is_empty() {
-                true
-            } else {
-                pres.to_lowercase().contains(&search_lower)
-                    || prog.to_lowercase().contains(&search_lower)
-            }
+            search_lower.is_empty()
+                || pres.to_lowercase().contains(&search_lower)
+                || prog.to_lowercase().contains(&search_lower)
         })
         .map(|((presenter, program_name), (broadcasts, live_count, guest_count, total_sec))| {
             let total_minutes = total_sec / 60;
@@ -699,19 +1240,8 @@ pub fn query_dashboard(conn: &Connection, query: &DashboardQuery) -> SqlResult<D
         .collect();
     programs.sort_by(|a, b| b.broadcasts.cmp(&a.broadcasts));
 
-    // If category is "sunucu", compute monthly totals from presenter broadcasts
     if query.category == "sunucu" {
-        monthly_totals = [0i64; 12];
-        for (_cid, (_y, month, _ch, _cam, pres, prog, _dur)) in &valid_clips {
-            if !pres.is_empty() && !prog.is_empty() && *month >= 1 && *month <= 12 {
-                if search_lower.is_empty()
-                    || pres.to_lowercase().contains(&search_lower)
-                    || prog.to_lowercase().contains(&search_lower)
-                {
-                    monthly_totals[(*month - 1) as usize] += 1;
-                }
-            }
-        }
+        monthly_totals = prog_monthly;
     }
 
     let grand_total: i64 = monthly_totals.iter().sum();
@@ -742,6 +1272,14 @@ pub fn query_person_detail(
     person_name: &str,
     query: &DashboardQuery,
 ) -> SqlResult<PersonDetailResponse> {
+    let gap_min: i64 = conn
+        .query_row("SELECT value FROM app_settings WHERE key = 'session_gap_minutes'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(210);
+
     let mut excluded_cameras = HashMap::new();
     let mut cam_stmt = conn.prepare("SELECT code, excluded FROM cameras")?;
     for row in cam_stmt
@@ -751,45 +1289,51 @@ pub fn query_person_detail(
         excluded_cameras.insert(row.0, row.1);
     }
 
+    let photo_data: String = conn
+        .query_row(
+            "SELECT photo_data FROM person_photos WHERE person_name = ?1",
+            params![person_name],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.date_str, c.year, c.month, c.start_time, c.duration_sec, c.channel,
+        "SELECT c.id, c.date_str, c.year, c.month, c.start_time, c.abs_minutes, c.duration_sec, c.channel,
                 c.turu, c.presenter, c.program_name, c.camera_code, c.clip_name,
                 a.role, a.location, a.snippet
          FROM appearances a
          JOIN clips c ON c.id = a.clip_id
          JOIN archives ar ON ar.id = c.archive_id
          WHERE ar.active = 1 AND a.person_name = ?1
-         ORDER BY c.year DESC, c.month DESC, c.date_str DESC, c.start_time DESC",
+         ORDER BY c.abs_minutes ASC",
     )?;
 
-    let mut counts = [0i64; 12];
-    let mut locs: HashMap<String, i64> = HashMap::new();
-    let mut clips = Vec::new();
-    let mut primary_role = String::new();
-
-    let rows = stmt.query_map(params![person_name], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, i64>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, String>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-            r.get::<_, String>(11)?,
-            r.get::<_, String>(12)?,
-            r.get::<_, String>(13)?,
-            r.get::<_, String>(14)?,
-        ))
-    })?;
-
-    for row in rows.flatten() {
-        let (id, date_str, year, month, start_time, dur_sec, channel, turu, presenter, program_name, cam, clip_name, role, location, snippet) = row;
-        if !clip_passes_filters(&channel, &cam, year, query, &excluded_cameras) {
+    let mut raw_rows = Vec::new();
+    for row in stmt
+        .query_map(params![person_name], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+                r.get::<_, String>(13)?,
+                r.get::<_, String>(14)?,
+                r.get::<_, String>(15)?,
+            ))
+        })?
+        .flatten()
+    {
+        let (_, _, year, _, _, _, _, ref channel, _, _, _, ref cam, _, ref role, _, _) = row;
+        if !clip_passes_filters(channel, cam, year, query, &excluded_cameras) {
             continue;
         }
         let cat_match = match query.category.as_str() {
@@ -800,9 +1344,40 @@ pub fn query_person_detail(
             "mk" => role == "M-Muhabir" || role == "K-Kameraman",
             _ => true,
         };
-        if !cat_match {
+        if cat_match {
+            raw_rows.push(row);
+        }
+    }
+
+    // Apply session merging to guest appearances here too so Detail matches Dashboard 1-to-1!
+    let mut skipped: HashSet<usize> = HashSet::new();
+    if query.merge_consecutive_sessions {
+        let mut guest_by_prog: HashMap<String, Vec<(i64, usize)>> = HashMap::new();
+        for (i, r) in raw_rows.iter().enumerate() {
+            if r.13 == "Stüdyo Konuğu" || r.13 == "Konuk Canlı Bağlantı" {
+                guest_by_prog.entry(r.10.clone()).or_default().push((r.5, i));
+            }
+        }
+        for (_, vec) in guest_by_prog {
+            let kept = keep_session_starts(vec.clone(), gap_min);
+            for (_, idx) in vec {
+                if !kept.contains(&idx) {
+                    skipped.insert(idx);
+                }
+            }
+        }
+    }
+
+    let mut counts = [0i64; 12];
+    let mut locs: HashMap<String, i64> = HashMap::new();
+    let mut clips = Vec::new();
+    let mut primary_role = String::new();
+
+    for (i, row) in raw_rows.into_iter().enumerate() {
+        if skipped.contains(&i) {
             continue;
         }
+        let (id, date_str, _year, month, start_time, _abs, dur_sec, channel, turu, presenter, program_name, cam, clip_name, role, location, snippet) = row;
         if primary_role.is_empty() {
             primary_role = role.clone();
         }
@@ -829,6 +1404,7 @@ pub fn query_person_detail(
             clip_name,
         });
     }
+    clips.reverse(); // newest first
 
     let total: i64 = counts.iter().sum();
     let top_location = locs.into_iter().max_by_key(|(_, c)| *c).map(|(l, _)| l).unwrap_or_default();
@@ -840,6 +1416,7 @@ pub fn query_person_detail(
         counts,
         total,
         clips,
+        photo_data,
     })
 }
 
@@ -855,31 +1432,32 @@ pub fn query_database_records(conn: &Connection, q: &DatabaseQuery) -> SqlResult
          JOIN clips c ON c.id = a.clip_id
          JOIN archives ar ON ar.id = c.archive_id
          WHERE ar.active = 1
-         ORDER BY c.year DESC, c.month DESC, c.date_str DESC, c.start_time DESC",
+         ORDER BY c.abs_minutes DESC",
     )?;
 
     let mut out = Vec::new();
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, i64>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, String>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-            r.get::<_, String>(11)?,
-            r.get::<_, String>(12)?,
-            r.get::<_, String>(13)?,
-            r.get::<_, String>(14)?,
-        ))
-    })?;
-
-    for row in rows.flatten() {
+    for row in stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+                r.get::<_, String>(13)?,
+                r.get::<_, String>(14)?,
+            ))
+        })?
+        .flatten()
+    {
         let (id, date_str, year, start_time, dur_sec, channel, turu, presenter, program_name, cam, clip_name, person_name, role, location, snippet) = row;
         if q.channel != "Tümü" && !q.channel.is_empty() && !channel.eq_ignore_ascii_case(&q.channel) {
             continue;

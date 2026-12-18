@@ -47,13 +47,13 @@ XML dosyalarındaki tüm `3G`, `4G` ve `5G` kamera kodları otomatik algılanır
 
 ## Öne Çıkan Özellikler
 
-- **Sürükle Bırak ve Toplu Klasör Aktarımı:** Tekli XML, çoklu XML veya tüm klasörü pencereye bırakarak anında içeri aktarın.
-- **Akıllı Mükerrer Koruması:** Aynı yayın kaydı birden fazla muhabir XML dosyasında geçse bile Cinegy kimliği ve zaman kodu kontrol edilerek yalnızca bir kez sayılır.
-- **Dinamik Kanal Yönetimi:** Varsayılan olarak A Haber Yayın Kaydı seçilidir; A News, Vav TV, Libero, A Spor, A Para, ATV gibi kanallar açılıp kapatılabilir ve istenildiği kadar yeni kanal eklenebilir.
-- **Otomatik 3G / 4G / 5G Kamera Algılama:** Ham saha yayınlarını tek anahtarla yayın raporundan hariç tutun veya istediğiniz kamera numarasını ayrı olarak izleyin.
-- **AppData Kalıcı Veritabanı:** Tüm arşivler, özel gruplar, kanallar ve ayarlar `%APPDATA%\CinegyRapor\archive.db` içinde saklanır; yeni sürümlerde veya kurulumsuz taşımada veri kaybı yaşanmaz.
-- **Tek Tıkla Yedekleme ve Geri Yükleme:** Veritabanını ve tüm kurallarınızı tek `.db` dosyası olarak dışa aktarıp başka bir bilgisayara taşıyabilirsiniz.
-- **Formüllü Excel Çıktısı:** Rust ile anında `Özet` (Ocak–Aralık matrisi + `=SUM(...)` formülleri), `Sunucu ve Programlar` ve isteğe bağlı `Detay` sayfaları üretilir.
+- **Akıllı Oturum Birleştirme:** Saatlik kliplere bölünmüş uzun yayınlarda (gece yarısını aşan programlar dahil) aynı stüdyo konuğu ve aynı sunucu/program ardışık saatlerde tekrar sayılmaz, tek gerçek oturum olarak hesaplanır.
+- **Akıllı Grup Önerileri:** Bağlanılan şehir ve açıklamalara göre İstanbul Haber, Ankara Haber, Yurt Haber, Dış Haber ve Simultane gruplarını otomatik önerir; tek tıkla onaylayıp kendi özel gruplarınızı da oluşturabilirsiniz.
+- **Özelleştirilebilir Özet Ekranı:** Özet kartlarını ve grafik bileşenlerini (Alan, Sütun, Isı Haritası, Halka, Öne Çıkanlar) taşıyabilir, kaldırabilir veya birden fazla yeni grafik kartı ekleyebilirsiniz.
+- **Çok Biçimli Rapor Oluşturucu:** Dinamik dosya adlandırma ve seçilebilir sütunlarla Detaylı Excel (`.xlsx`), Word (`.docx`) ve Detaysız Grafikli PDF yönetici raporu üretir.
+- **Kanal Logoları ve Toplu Kişi Fotoğrafları:** Her kanala logo, her kişiye fotoğraf ekleyebilir veya ad-soyad ile adlandırılmış fotoğraf klasörünüzü tek tıkla otomatik eşleyebilirsiniz.
+- **Gerçek Masaüstü Deneyimi:** Sürükle bırak XML içe aktarma, metin seçim koruması ve klavye kısayolları (`Ctrl+K`, `Ctrl+I`, `Ctrl+R`, `Ctrl+,`, `Esc`).
+- **AppData Kalıcı Veritabanı ve Yedekleme:** Tüm arşivler, özel gruplar, logolar, fotoğraflar ve ayarlar `%APPDATA%\CinegyRapor\archive.db` içinde saklanır; güncellemelerde veri kaybı yaşanmaz.
 
 ---
 
