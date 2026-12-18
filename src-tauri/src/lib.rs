@@ -127,6 +127,38 @@ fn cmd_toggle_channel(state: State<'_, AppState>, id: i64) -> Result<(), String>
 }
 
 #[tauri::command]
+fn cmd_update_channel(
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+    pattern: String,
+    desc_text: String,
+) -> Result<ChannelConfig, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::update_channel(&conn, id, &name, &pattern, &desc_text)
+}
+
+#[tauri::command]
+fn cmd_rename_person(
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::rename_person(&conn, &old_name, &new_name)
+}
+
+#[tauri::command]
+fn cmd_update_person_location(
+    state: State<'_, AppState>,
+    person_name: String,
+    new_location: String,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    db::update_person_location(&conn, &person_name, &new_location)
+}
+
+#[tauri::command]
 fn cmd_delete_channel(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     db::delete_channel(&conn, id).map_err(|e| e.to_string())
@@ -349,6 +381,9 @@ pub fn run() {
             cmd_set_person_photo,
             cmd_import_photo_folder,
             cmd_toggle_channel,
+            cmd_update_channel,
+            cmd_rename_person,
+            cmd_update_person_location,
             cmd_delete_channel,
             cmd_list_cameras,
             cmd_add_camera,
@@ -473,6 +508,73 @@ mod tests {
         assert!(docx_path.exists());
 
         let _ = fs::remove_file(&docx_path);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_v22_location_cleanup_channel_edit_and_applied_suggestions() {
+        assert_eq!(parser::clean_location("SURİYE /"), "SURİYE");
+        assert_eq!(parser::clean_location("SURİYE / TABKA"), "SURİYE/TABKA");
+        assert_eq!(parser::clean_location("  / İSTANBUL - "), "İSTANBUL");
+
+        let tmp = std::env::temp_dir().join("cinegy_v22_features_test.db");
+        let _ = fs::remove_file(&tmp);
+        let conn = db::init_db(&tmp).unwrap();
+
+        // Channel rename propagates cleanly (ATV Haber -> ATV)
+        let channels = db::list_channels(&conn).unwrap();
+        let atv = channels.iter().find(|c| c.name == "ATV Haber").expect("ATV Haber default");
+        let updated = db::update_channel(&conn, atv.id, "ATV", "ATV", "ATV yayınları").unwrap();
+        assert_eq!(updated.name, "ATV");
+
+        // Insert archive + clip with dirty location & verify cleanup + person editing + suggestion disappearance
+        conn.execute(
+            "INSERT INTO archives (name, file_count, clip_count, imported_at, active) VALUES ('Test', 1, 1, '2026-01-10', 1)",
+            [],
+        )
+        .unwrap();
+        let aid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO clips (unique_key, archive_id, clip_name, channel, date_str, year, month, start_time, presenter, program_name)
+             VALUES ('u1', ?1, 'A HABER YAYIN KAYDI', 'A Haber', '2026-01-10', 2026, 1, '12:00:00', 'SUNUCU', 'PROGRAM')",
+            rusqlite::params![aid],
+        )
+        .unwrap();
+        let cid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO appearances (clip_id, person_name, role, location, snippet)
+             VALUES (?1, 'TEST MUHABİR', 'Canlı Bağlantı', 'SURİYE /', 'SURİYE /')",
+            rusqlite::params![cid],
+        )
+        .unwrap();
+
+        // Re-initializing cleans dirty locations automatically
+        drop(conn);
+        let conn = db::init_db(&tmp).unwrap();
+        let loc: String = conn
+            .query_row("SELECT location FROM appearances WHERE person_name = 'TEST MUHABİR'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(loc, "SURİYE");
+
+        // Suggestions before vs after apply
+        let sugs_before = db::suggest_groups(&conn).unwrap();
+        assert!(sugs_before.iter().any(|s| s.group_name == "Dış Haber"));
+        for s in &sugs_before {
+            db::apply_group_suggestion(&conn, &s.group_name, &s.color, &s.members).unwrap();
+        }
+        let sugs_after = db::suggest_groups(&conn).unwrap();
+        assert!(sugs_after.is_empty(), "Applied suggestions should disappear, got {:?}", sugs_after);
+
+        // Person rename & location edit
+        db::rename_person(&conn, "TEST MUHABİR", "YENİ MUHABİR").unwrap();
+        db::update_person_location(&conn, "YENİ MUHABİR", "ŞAM / ").unwrap();
+        let (pname, ploc): (String, String) = conn
+            .query_row("SELECT person_name, location FROM appearances LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(pname, "YENİ MUHABİR");
+        assert_eq!(ploc, "ŞAM");
+
+        drop(conn);
         let _ = fs::remove_file(&tmp);
     }
 }

@@ -318,6 +318,20 @@ fn clean_person_name(raw: &str) -> String {
     s.trim().to_string()
 }
 
+pub fn clean_location(raw: &str) -> String {
+    // Collapse "SURİYE / TABKA" -> "SURİYE/TABKA", "SURİYE /" -> "SURİYE"
+    let collapsed = raw
+        .replace(" / ", "/")
+        .replace(" /", "/")
+        .replace("/ ", "/");
+    let first = collapsed
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| matches!(c, '/' | '\\' | '-' | ',' | '.' | ':' | ';' | ' '));
+    first.to_string()
+}
+
 fn extract_appearances(
     top_desc: &str,
     role_rx: &Regex,
@@ -360,13 +374,12 @@ fn extract_appearances(
                     _ => raw_role,
                 };
 
-                let location = trailing
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_matches(['-', ',', '.', ':'])
-                    .to_string();
-                let mut snippet = trailing.chars().take(120).collect::<String>();
+                let location = clean_location(trailing);
+                let mut snippet = trailing
+                    .trim_matches(|c: char| matches!(c, '/' | '-' | ' '))
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
                 // Preserve SİMULTANE marker if it was in raw_name so auto-group can detect it
                 if raw_name.to_uppercase().contains("SİMULTANE") && !snippet.to_uppercase().contains("SİMULTANE") {
                     snippet = format!("SİMULTANE {}", snippet).trim().to_string();

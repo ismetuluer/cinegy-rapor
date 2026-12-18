@@ -36,11 +36,14 @@ import {
   Printer,
   RefreshCw,
   ExternalLink,
+  Pencil,
+  UserPlus,
+  UserMinus,
 } from 'lucide-react';
 import { api } from './api';
 import { InteractiveChart, MONTHS, MONTHS_SHORT, type ChartKind } from './components/Charts';
 import { ReportModal, type ReportFormat } from './components/ReportModal';
-import { LiquidSearch } from './components/LiquidSearch';
+import { ALL_SEARCH_DROPLETS, LiquidSearch } from './components/LiquidSearch';
 import { UpdateButton } from './components/UpdateButton';
 import type {
   AppSettings,
@@ -217,6 +220,7 @@ export default function App() {
 
   // Live Home Filters
   const [category, setCategory] = useState('canli');
+  const [programViewMode, setProgramViewMode] = useState<'sunucu' | 'program' | 'birlesik'>('sunucu');
   const [selectedYear, setSelectedYear] = useState('2026');
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
@@ -228,15 +232,26 @@ export default function App() {
   const [personDetail, setPersonDetail] = useState<PersonDetailResponse | null>(null);
   const [dbRecords, setDbRecords] = useState<ClipRecord[]>([]);
 
-  // Form states
+  // Inline editing & form states
+  const [editingPerson, setEditingPerson] = useState(false);
+  const [editPersonName, setEditPersonName] = useState('');
+  const [editPersonLocation, setEditPersonLocation] = useState('');
   const [selectedGroupManageId, setSelectedGroupManageId] = useState<number | null>(null);
   const [newGroupName, setNewGroupName] = useState('');
   const [groupPeopleSearch, setGroupPeopleSearch] = useState('');
+  const [addingGroupMember, setAddingGroupMember] = useState(false);
+  const [addMemberSearch, setAddMemberSearch] = useState('');
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelPattern, setNewChannelPattern] = useState('');
+  const [editingChannelId, setEditingChannelId] = useState<number | null>(null);
+  const [editChName, setEditChName] = useState('');
+  const [editChPattern, setEditChPattern] = useState('');
+  const [editChDesc, setEditChDesc] = useState('');
   const [camSearch, setCamSearch] = useState('');
   const [newCamCode, setNewCamCode] = useState('');
   const [newCamLabel, setNewCamLabel] = useState('');
+  const [editingCamCode, setEditingCamCode] = useState<string | null>(null);
+  const [editCamLabel, setEditCamLabel] = useState('');
   const [dbSearch, setDbSearch] = useState('');
   const [dbChannelFilter, setDbChannelFilter] = useState('Tümü');
 
@@ -483,6 +498,7 @@ export default function App() {
 
   const handleOpenPerson = async (name: string) => {
     setDrawerOpen(false);
+    setEditingPerson(false);
     setBusy(true);
     try {
       const detail = await api.queryPersonDetail(name, buildQuery());
@@ -952,15 +968,14 @@ export default function App() {
       <>
         {renderTopBar()}
         <main className="max-w-[1260px] mx-auto px-6 py-6 space-y-6 pb-16">
-          {/* Liquid Glass Multi-Layer Search (Customizable Droplets!) + Channel / Group / Year */}
+          {/* Clean Liquid Glass Search + Channel / Group / Year + Compact Layout Toggle */}
           <section className="app-card rounded-3xl p-4 sm:p-5 space-y-3.5 relative z-30">
-            <div className="flex flex-wrap items-start gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <LiquidSearch
                 inputRef={searchInputRef}
                 search={search}
                 onSearchChange={setSearch}
                 enabledDroplets={settings?.search_droplets ?? ['Kişiler', 'Programlar', 'Konuklar']}
-                onSaveDroplets={saveSearchDroplets}
                 dashboard={dashboard}
                 groups={groups}
                 onQuickPreviewPerson={handleQuickPreviewPerson}
@@ -973,12 +988,12 @@ export default function App() {
               />
 
               {/* Interruptible Channel Popover — Always mounted, zero jump! */}
-              <div className="relative pt-0.5">
+              <div className="relative">
                 <button
                   onClick={() => setChannelMenuOpen((o) => !o)}
                   data-tip="Aktif kanalları buradan anında seçebilirsiniz"
                   data-tip-pos="bottom"
-                  className="lg-specular inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer"
+                  className="lg-specular h-10 inline-flex items-center gap-2 px-3.5 rounded-2xl text-xs font-medium cursor-pointer"
                   style={{ background: 'var(--red-bg)', color: 'var(--red)' }}
                 >
                   {singleActiveChannel?.logo_data ? (
@@ -1044,7 +1059,7 @@ export default function App() {
                 onChange={(e) => setSelectedGroupId(e.target.value ? Number(e.target.value) : null)}
                 data-tip="Oluşturduğunuz özel kişi gruplarına göre filtreler"
                 data-tip-pos="bottom"
-                className="px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium outline-none cursor-pointer"
+                className="h-10 px-3.5 rounded-2xl text-xs font-medium outline-none cursor-pointer"
                 style={{ background: 'var(--indigo-bg)', color: 'var(--indigo)' }}
               >
                 <option value="">Grup: Tüm Kişiler</option>
@@ -1060,7 +1075,7 @@ export default function App() {
                 onChange={(e) => setSelectedYear(e.target.value)}
                 data-tip="Rapor yılını doğrudan buradan değiştirin"
                 data-tip-pos="bottom"
-                className="px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium app-subtle c-1 outline-none cursor-pointer"
+                className="h-10 px-3.5 rounded-2xl text-xs font-medium app-subtle c-1 outline-none cursor-pointer"
               >
                 <option value="Tümü">Yıl: Tümü</option>
                 {years.map((y) => (
@@ -1072,16 +1087,16 @@ export default function App() {
 
               <button
                 onClick={() => setEditHomeMode((m) => !m)}
-                data-tip="Özet kartlarını ve grafik bileşenlerini taşıyın, ekleyin veya kaldırın"
+                data-tip={editHomeMode ? 'Düzenlemeyi bitir' : 'Ekranı düzenle'}
                 data-tip-pos="bottom"
                 data-tip-align="right"
-                className={`lg-specular inline-flex items-center gap-1.5 px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium cursor-pointer ${
-                  editHomeMode ? 'text-white' : 'app-subtle c-1'
+                aria-label={editHomeMode ? 'Düzenlemeyi bitir' : 'Ekranı düzenle'}
+                className={`lg-specular w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 cursor-pointer ${
+                  editHomeMode ? 'text-white' : 'app-subtle c-2 hover:c-1'
                 }`}
                 style={editHomeMode ? { background: 'var(--blue)' } : undefined}
               >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>{editHomeMode ? 'Düzenlemeyi Bitir' : 'Ekranı Düzenle'}</span>
+                {editHomeMode ? <Check className="w-4 h-4" /> : <SlidersHorizontal className="w-4 h-4" />}
               </button>
             </div>
 
@@ -1230,57 +1245,169 @@ export default function App() {
             })}
           </section>
 
-          {category === 'sunucu' ? (
-            /* Presenter & Program Analysis View (Session-Merged!) */
-            <section className="app-card rounded-3xl overflow-hidden">
-              <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold m-0">Sunucu ve Program Analizi</h2>
-                  <p className="text-xs c-3 mt-0.5 m-0">
-                    Ardışık saatlik dilimler tek yayın oturumu olarak hesaplanır
-                  </p>
+          {category === 'sunucu' ? (() => {
+            const byPresenter = new Map<
+              string,
+              { presenter: string; programs: Set<string>; broadcasts: number; live_count: number; guest_count: number }
+            >();
+            const byProgram = new Map<
+              string,
+              { program_name: string; presenters: Set<string>; broadcasts: number; live_count: number; guest_count: number }
+            >();
+            for (const pr of programs) {
+              const pKey = pr.presenter || 'Belirtilmemiş';
+              const pEntry = byPresenter.get(pKey) ?? {
+                presenter: pKey,
+                programs: new Set<string>(),
+                broadcasts: 0,
+                live_count: 0,
+                guest_count: 0,
+              };
+              if (pr.program_name) pEntry.programs.add(pr.program_name);
+              pEntry.broadcasts += pr.broadcasts;
+              pEntry.live_count += pr.live_count;
+              pEntry.guest_count += pr.guest_count;
+              byPresenter.set(pKey, pEntry);
+
+              const gKey = pr.program_name || 'Belirtilmemiş';
+              const gEntry = byProgram.get(gKey) ?? {
+                program_name: gKey,
+                presenters: new Set<string>(),
+                broadcasts: 0,
+                live_count: 0,
+                guest_count: 0,
+              };
+              if (pr.presenter) gEntry.presenters.add(pr.presenter);
+              gEntry.broadcasts += pr.broadcasts;
+              gEntry.live_count += pr.live_count;
+              gEntry.guest_count += pr.guest_count;
+              byProgram.set(gKey, gEntry);
+            }
+            const presenterRows = Array.from(byPresenter.values()).sort((a, b) => b.broadcasts - a.broadcasts);
+            const programRows = Array.from(byProgram.values()).sort((a, b) => b.broadcasts - a.broadcasts);
+
+            return (
+              /* Presenter & Program Analysis View (3-way toggle: Sunucular / Programlar / Birleşik) */
+              <section className="app-card rounded-3xl overflow-hidden">
+                <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold m-0">Sunucu ve Program Analizi</h2>
+                    <p className="text-xs c-3 mt-0.5 m-0">
+                      Ardışık saatlik dilimler tek yayın oturumu olarak hesaplanır
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="p-0.5 rounded-xl app-subtle inline-flex gap-0.5 text-xs font-medium">
+                      {(
+                        [
+                          ['sunucu', `Sunucular (${presenterRows.length})`],
+                          ['program', `Programlar (${programRows.length})`],
+                          ['birlesik', `Birleşik (${programs.length})`],
+                        ] as ['sunucu' | 'program' | 'birlesik', string][]
+                      ).map(([mode, lbl]) => (
+                        <button
+                          key={mode}
+                          onClick={() => setProgramViewMode(mode)}
+                          className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                            programViewMode === mode ? 'app-card c-1' : 'c-2 hover:c-1'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      onClick={() => {
+                        setReportPersonFilter(null);
+                        setReportModalOpen(true);
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
+                      style={{ background: 'var(--indigo)' }}
+                    >
+                      Program Raporu Oluştur
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={() => {
-                    setReportPersonFilter(null);
-                    setReportModalOpen(true);
-                  }}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
-                  style={{ background: 'var(--indigo)' }}
-                >
-                  Program Raporu Oluştur
-                </button>
-              </div>
-              <div className="overflow-x-auto scroll-clean">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead>
-                    <tr className="border-b b-hair c-3" style={{ background: 'var(--subtle)' }}>
-                      <th className="py-3 px-6 font-medium">Sunucu</th>
-                      <th className="py-3 px-4 font-medium">Program Adı</th>
-                      <th className="py-3 px-4 font-medium text-right">Yayın Sayısı</th>
-                      <th className="py-3 px-4 font-medium text-right">Canlı Bağlantı</th>
-                      <th className="py-3 px-6 font-medium text-right">Konuk Oturumu</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y b-hair">
-                    {programs.slice(0, 80).map((pr, idx) => (
-                      <tr key={idx}>
-                        <td className="py-3.5 px-6 font-semibold c-1 whitespace-nowrap">{pr.presenter}</td>
-                        <td className="py-3.5 px-4 c-2">{pr.program_name}</td>
-                        <td className="py-3.5 px-4 text-right tabular font-semibold c-1">{pr.broadcasts}</td>
-                        <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--red)' }}>
-                          {pr.live_count}
-                        </td>
-                        <td className="py-3.5 px-6 text-right tabular" style={{ color: 'var(--amber)' }}>
-                          {pr.guest_count}
-                        </td>
+                <div className="overflow-x-auto scroll-clean">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="border-b b-hair c-3" style={{ background: 'var(--subtle)' }}>
+                        {programViewMode === 'sunucu' && (
+                          <>
+                            <th className="py-3 px-6 font-medium">Sunucu</th>
+                            <th className="py-3 px-4 font-medium">Sunduğu Programlar</th>
+                          </>
+                        )}
+                        {programViewMode === 'program' && (
+                          <>
+                            <th className="py-3 px-6 font-medium">Program Adı</th>
+                            <th className="py-3 px-4 font-medium">Sunucular</th>
+                          </>
+                        )}
+                        {programViewMode === 'birlesik' && (
+                          <>
+                            <th className="py-3 px-6 font-medium">Sunucu</th>
+                            <th className="py-3 px-4 font-medium">Program Adı</th>
+                          </>
+                        )}
+                        <th className="py-3 px-4 font-medium text-right">Yayın Sayısı</th>
+                        <th className="py-3 px-4 font-medium text-right">Canlı Bağlantı</th>
+                        <th className="py-3 px-6 font-medium text-right">Konuk Oturumu</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ) : (
+                    </thead>
+                    <tbody className="divide-y b-hair">
+                      {programViewMode === 'sunucu' &&
+                        presenterRows.slice(0, 80).map((row) => (
+                          <tr key={row.presenter}>
+                            <td className="py-3.5 px-6 font-semibold c-1 whitespace-nowrap">{row.presenter}</td>
+                            <td className="py-3.5 px-4 c-2">
+                              {Array.from(row.programs).join(', ')}
+                            </td>
+                            <td className="py-3.5 px-4 text-right tabular font-semibold c-1">{row.broadcasts}</td>
+                            <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--red)' }}>
+                              {row.live_count}
+                            </td>
+                            <td className="py-3.5 px-6 text-right tabular" style={{ color: 'var(--amber)' }}>
+                              {row.guest_count}
+                            </td>
+                          </tr>
+                        ))}
+                      {programViewMode === 'program' &&
+                        programRows.slice(0, 80).map((row) => (
+                          <tr key={row.program_name}>
+                            <td className="py-3.5 px-6 font-semibold c-1 whitespace-nowrap">{row.program_name}</td>
+                            <td className="py-3.5 px-4 c-2">
+                              {Array.from(row.presenters).join(', ')}
+                            </td>
+                            <td className="py-3.5 px-4 text-right tabular font-semibold c-1">{row.broadcasts}</td>
+                            <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--red)' }}>
+                              {row.live_count}
+                            </td>
+                            <td className="py-3.5 px-6 text-right tabular" style={{ color: 'var(--amber)' }}>
+                              {row.guest_count}
+                            </td>
+                          </tr>
+                        ))}
+                      {programViewMode === 'birlesik' &&
+                        programs.slice(0, 80).map((pr, idx) => (
+                          <tr key={idx}>
+                            <td className="py-3.5 px-6 font-semibold c-1 whitespace-nowrap">{pr.presenter}</td>
+                            <td className="py-3.5 px-4 c-2">{pr.program_name}</td>
+                            <td className="py-3.5 px-4 text-right tabular font-semibold c-1">{pr.broadcasts}</td>
+                            <td className="py-3.5 px-4 text-right tabular" style={{ color: 'var(--red)' }}>
+                              {pr.live_count}
+                            </td>
+                            <td className="py-3.5 px-6 text-right tabular" style={{ color: 'var(--amber)' }}>
+                              {pr.guest_count}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            );
+          })() : (
             <>
               {/* Customizable Dynamic Chart Widgets Grid */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1476,6 +1603,21 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2">
               <button
+                onClick={() => {
+                  if (editingPerson) {
+                    setEditingPerson(false);
+                  } else {
+                    setEditPersonName(personDetail.name);
+                    setEditPersonLocation(personDetail.top_location || '');
+                    setEditingPerson(true);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium app-card c-1 cursor-pointer"
+              >
+                <Pencil className="w-4 h-4" />
+                <span>{editingPerson ? 'Vazgeç' : 'Düzenle'}</span>
+              </button>
+              <button
                 onClick={async () => {
                   const img = await api.pickImageFile();
                   if (!img) return;
@@ -1507,33 +1649,84 @@ export default function App() {
             </div>
           </div>
 
-          <div className="app-card rounded-3xl p-6 flex flex-wrap items-center justify-between gap-6">
-            <div className="flex items-center gap-4">
-              <PersonAvatar
-                photoData={personDetail.photo_data}
-                color="red"
-                size="lg"
-                fallback={<Radio className="w-7 h-7" />}
-              />
-              <div>
-                <h1 className="text-2xl font-semibold m-0">{personDetail.name}</h1>
-                <p className="text-sm c-2 mt-1 m-0">
-                  {personDetail.role} {personDetail.top_location ? `· ${personDetail.top_location}` : ''} · {selectedYear}
-                </p>
+          <div className="app-card rounded-3xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-6">
+              <div className="flex items-center gap-4">
+                <PersonAvatar
+                  photoData={personDetail.photo_data}
+                  color="red"
+                  size="lg"
+                  fallback={<Radio className="w-7 h-7" />}
+                />
+                <div>
+                  <h1 className="text-2xl font-semibold m-0">{personDetail.name}</h1>
+                  <p className="text-sm c-2 mt-1 m-0">
+                    {personDetail.role} {personDetail.top_location ? `· ${personDetail.top_location}` : ''} · {selectedYear}
+                  </p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-8">
-              <div>
-                <div className="text-xs c-3">Toplam</div>
-                <div className="text-3xl font-semibold tabular mt-0.5">{personDetail.total}</div>
-              </div>
-              <div>
-                <div className="text-xs c-3">En Yoğun Ay</div>
-                <div className="text-3xl font-semibold mt-0.5" style={{ color: 'var(--red)' }}>
-                  {peakMonth}
+              <div className="flex items-center gap-8">
+                <div>
+                  <div className="text-xs c-3">Toplam</div>
+                  <div className="text-3xl font-semibold tabular mt-0.5">{personDetail.total}</div>
+                </div>
+                <div>
+                  <div className="text-xs c-3">En Yoğun Ay</div>
+                  <div className="text-3xl font-semibold mt-0.5" style={{ color: 'var(--red)' }}>
+                    {peakMonth}
+                  </div>
                 </div>
               </div>
             </div>
+
+            {editingPerson && (
+              <div className="pt-4 border-t b-hair flex flex-wrap items-end gap-3">
+                <div className="flex-1 min-w-[200px] space-y-1">
+                  <label className="text-xs font-medium c-3 block">Ad Soyad</label>
+                  <input
+                    value={editPersonName}
+                    onChange={(e) => setEditPersonName(e.target.value)}
+                    placeholder="Kişi adı"
+                    className="w-full px-3.5 py-2 rounded-xl text-sm app-subtle c-1 outline-none"
+                  />
+                </div>
+                <div className="flex-1 min-w-[180px] space-y-1">
+                  <label className="text-xs font-medium c-3 block">Konum</label>
+                  <input
+                    value={editPersonLocation}
+                    onChange={(e) => setEditPersonLocation(e.target.value)}
+                    placeholder="Konum bilgisi"
+                    className="w-full px-3.5 py-2 rounded-xl text-sm app-subtle c-1 outline-none"
+                  />
+                </div>
+                <button
+                  onClick={async () => {
+                    const nextName = editPersonName.trim();
+                    const nextLoc = editPersonLocation.trim();
+                    if (!nextName) return notify('Kişi adı boş olamaz');
+                    try {
+                      if (nextName !== personDetail.name) {
+                        await api.renamePerson(personDetail.name, nextName);
+                      }
+                      if (nextLoc !== (personDetail.top_location || '')) {
+                        await api.updatePersonLocation(nextName, nextLoc);
+                      }
+                      await loadMetadata();
+                      const updated = await api.queryPersonDetail(nextName, buildQuery());
+                      setPersonDetail(updated);
+                      setEditingPerson(false);
+                      notify('Kişi bilgileri güncellendi');
+                    } catch (e) {
+                      notify(String(e));
+                    }
+                  }}
+                  className="px-5 py-2 rounded-xl text-sm font-medium text-white cursor-pointer"
+                  style={{ background: 'var(--blue)' }}
+                >
+                  Kaydet
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="app-card rounded-3xl p-6 space-y-5">
@@ -1596,8 +1789,25 @@ export default function App() {
   /* ==================== SCREEN: KİŞİ GRUPLARI + AKILLI ÖNERİLER ==================== */
   const renderGroups = () => {
     const activeGrp = groups.find((g) => g.id === selectedGroupManageId) || groups[0] || null;
+    const knownMap = new Map<string, [string, number]>(
+      knownPeople.map(([name, role, cnt]) => [name, [role, cnt]])
+    );
     const gq = groupPeopleSearch.trim().toLocaleLowerCase('tr-TR');
-    const filteredKnown = knownPeople.filter(([name]) => !gq || name.toLocaleLowerCase('tr-TR').includes(gq));
+    const aq = addMemberSearch.trim().toLocaleLowerCase('tr-TR');
+    const activeMemberSet = new Set(activeGrp?.members ?? []);
+    const currentMembers = (activeGrp?.members ?? [])
+      .filter((name) => !gq || name.toLocaleLowerCase('tr-TR').includes(gq))
+      .sort((a, b) => (knownMap.get(b)?.[1] ?? 0) - (knownMap.get(a)?.[1] ?? 0));
+    const availableCandidates = knownPeople.filter(
+      ([name]) => !activeMemberSet.has(name) && (!aq || name.toLocaleLowerCase('tr-TR').includes(aq))
+    );
+
+    const reloadGroupsAndSuggestions = async () => {
+      const [nextGroups, nextSugs] = await Promise.all([api.listGroups(), api.suggestGroups()]);
+      setGroups(nextGroups);
+      setSuggestions(nextSugs);
+      return nextGroups;
+    };
 
     return (
       <>
@@ -1610,7 +1820,7 @@ export default function App() {
             </p>
           </div>
 
-          {/* Smart Auto-Group Suggestions Banner */}
+          {/* Smart Auto-Group Suggestions Banner (auto-hides applied suggestions!) */}
           {suggestions.length > 0 && (
             <section className="app-card rounded-3xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1621,7 +1831,7 @@ export default function App() {
                   <div>
                     <div className="text-sm font-semibold c-1">Akıllı Grup Önerileri</div>
                     <div className="text-xs c-3">
-                      Şehir, ülke ve simultane bilgilerine göre tespit edilen gruplar
+                      Şehir, ülke ve açıklamaya göre tespit edilen yeni grup önerileri
                     </div>
                   </div>
                 </div>
@@ -1630,9 +1840,8 @@ export default function App() {
                     for (const s of suggestions) {
                       await api.applyGroupSuggestion(s.group_name, s.color, s.members);
                     }
-                    const next = await api.listGroups();
-                    setGroups(next);
-                    if (next.length > 0) setSelectedGroupManageId(next[0].id);
+                    const next = await reloadGroupsAndSuggestions();
+                    if (next.length > 0 && !selectedGroupManageId) setSelectedGroupManageId(next[0].id);
                     notify('Tüm önerilen gruplar uygulandı');
                   }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
@@ -1654,9 +1863,9 @@ export default function App() {
                     <button
                       onClick={async () => {
                         const created = await api.applyGroupSuggestion(s.group_name, s.color, s.members);
-                        setGroups(await api.listGroups());
+                        await reloadGroupsAndSuggestions();
                         setSelectedGroupManageId(created.id);
-                        notify(`${s.group_name} grubu oluşturuldu (${s.members.length} kişi)`);
+                        notify(`${s.group_name} grubu uygulandı`);
                       }}
                       className="px-3 py-1.5 rounded-xl text-xs font-medium app-card c-1 shrink-0 cursor-pointer hover:opacity-80"
                     >
@@ -1676,7 +1885,7 @@ export default function App() {
                   <input
                     value={newGroupName}
                     onChange={(e) => setNewGroupName(e.target.value)}
-                    placeholder="Örneğin: Simultane"
+                    placeholder="Grup adı"
                     className="flex-1 px-3.5 py-2 rounded-xl text-sm app-subtle c-1 outline-none"
                   />
                   <button
@@ -1684,8 +1893,7 @@ export default function App() {
                       try {
                         const colors = ['indigo', 'teal', 'amber', 'blue', 'red', 'green'];
                         const created = await api.createGroup(newGroupName, colors[groups.length % colors.length]);
-                        const next = await api.listGroups();
-                        setGroups(next);
+                        await reloadGroupsAndSuggestions();
                         setSelectedGroupManageId(created.id);
                         setNewGroupName('');
                         notify(`${created.name} grubu oluşturuldu`);
@@ -1710,7 +1918,12 @@ export default function App() {
                     }`}
                   >
                     <button
-                      onClick={() => setSelectedGroupManageId(g.id)}
+                      onClick={() => {
+                        setSelectedGroupManageId(g.id);
+                        setAddingGroupMember(false);
+                        setGroupPeopleSearch('');
+                        setAddMemberSearch('');
+                      }}
                       className="flex items-center gap-3 flex-1 text-left cursor-pointer"
                     >
                       <IconBadge color={g.color || 'indigo'} size="sm">
@@ -1724,8 +1937,7 @@ export default function App() {
                     <button
                       onClick={async () => {
                         await api.deleteGroup(g.id);
-                        const next = await api.listGroups();
-                        setGroups(next);
+                        const next = await reloadGroupsAndSuggestions();
                         if (selectedGroupId === g.id) setSelectedGroupId(null);
                         setSelectedGroupManageId(next[0]?.id ?? null);
                         notify('Grup silindi');
@@ -1747,19 +1959,36 @@ export default function App() {
                 <>
                   <div className="px-6 py-4 border-b b-hair flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold m-0">{activeGrp.name} Üyeleri</h2>
-                      <p className="text-xs c-3 mt-0.5 m-0">Üyeleri açıp kapatın ve tek tıkla grup raporuna geçin</p>
+                      <h2 className="text-base font-semibold m-0">
+                        {activeGrp.name} Üyeleri ({activeGrp.members.length})
+                      </h2>
+                      <p className="text-xs c-3 mt-0.5 m-0">
+                        Sadece bu gruptaki üyeler listelenir; üye ekleyip çıkarabilirsiniz
+                      </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl app-subtle">
                         <Search className="w-3.5 h-3.5 c-3" />
                         <input
                           value={groupPeopleSearch}
                           onChange={(e) => setGroupPeopleSearch(e.target.value)}
-                          placeholder="Kişi ara..."
-                          className="bg-transparent text-xs c-1 outline-none w-32"
+                          placeholder="Üye ara"
+                          className="bg-transparent text-xs c-1 outline-none w-28"
                         />
                       </div>
+                      <button
+                        onClick={() => {
+                          setAddingGroupMember((v) => !v);
+                          setAddMemberSearch('');
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                          addingGroupMember ? 'text-white' : 'app-subtle c-1'
+                        }`}
+                        style={addingGroupMember ? { background: 'var(--green)' } : undefined}
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>{addingGroupMember ? 'Eklemeyi Kapat' : 'Üye Ekle'}</span>
+                      </button>
                       <button
                         onClick={() => {
                           setSelectedGroupId(activeGrp.id);
@@ -1772,27 +2001,83 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  {/* Dedicated Add-Member Picker (shows ONLY non-members) */}
+                  {addingGroupMember && (
+                    <div className="px-6 py-4 border-b b-hair space-y-3" style={{ background: 'var(--subtle)' }}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold c-1">
+                          Gruba Eklenecek Kişiyi Seçin ({availableCandidates.length})
+                        </span>
+                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl app-card">
+                          <Search className="w-3.5 h-3.5 c-3" />
+                          <input
+                            value={addMemberSearch}
+                            onChange={(e) => setAddMemberSearch(e.target.value)}
+                            placeholder="Eklenecek kişi ara"
+                            className="bg-transparent text-xs c-1 outline-none w-44"
+                          />
+                        </div>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto scroll-clean divide-y b-hair rounded-2xl app-card">
+                        {availableCandidates.slice(0, 60).map(([name, role, cnt]) => (
+                          <div key={name} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium c-1 truncate">{name}</div>
+                              <div className="text-[11px] c-3">
+                                {role} · {cnt} kayıt
+                              </div>
+                            </div>
+                            <button
+                              onClick={async () => {
+                                await api.toggleGroupMember(activeGrp.id, name);
+                                await reloadGroupsAndSuggestions();
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white shrink-0 cursor-pointer"
+                              style={{ background: 'var(--green)' }}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Ekle</span>
+                            </button>
+                          </div>
+                        ))}
+                        {availableCandidates.length === 0 && (
+                          <div className="p-4 text-xs c-3 text-center">Eklenecek başka kişi bulunamadı</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Members-only list */}
                   <div className="divide-y b-hair max-h-[500px] overflow-y-auto scroll-clean">
-                    {filteredKnown.map(([name, role, cnt]) => {
-                      const inside = activeGrp.members.includes(name);
+                    {currentMembers.map((name) => {
+                      const info = knownMap.get(name);
                       return (
                         <div key={name} className="px-6 py-3 flex items-center justify-between gap-4">
-                          <div>
-                            <div className="text-sm font-medium c-1">{name}</div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium c-1 truncate">{name}</div>
                             <div className="text-xs c-3">
-                              {role} · {cnt} kayıt
+                              {info ? `${info[0]} · ${info[1]} kayıt` : 'Grup üyesi'}
                             </div>
                           </div>
-                          <Switch
-                            checked={inside}
-                            onCheckedChange={async () => {
+                          <button
+                            onClick={async () => {
                               await api.toggleGroupMember(activeGrp.id, name);
-                              setGroups(await api.listGroups());
+                              await reloadGroupsAndSuggestions();
                             }}
-                          />
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium app-subtle c-2 hover:c-1 shrink-0 cursor-pointer"
+                          >
+                            <UserMinus className="w-3.5 h-3.5" />
+                            <span>Çıkar</span>
+                          </button>
                         </div>
                       );
                     })}
+                    {currentMembers.length === 0 && (
+                      <div className="p-10 text-xs c-3 text-center">
+                        Bu grupta henüz üye yok. Yukarıdaki Üye Ekle düğmesiyle kişi ekleyebilirsiniz.
+                      </div>
+                    )}
                   </div>
                 </>
               ) : (
@@ -1891,7 +2176,7 @@ export default function App() {
                 <input
                   value={dbSearch}
                   onChange={(e) => setDbSearch(e.target.value)}
-                  placeholder="Sunucu, program, kişi, konum..."
+                  placeholder="Kayıt ara"
                   className="bg-transparent text-xs c-1 outline-none w-48"
                 />
               </div>
@@ -2082,7 +2367,7 @@ export default function App() {
       { id: 'kanallar', label: 'Yayın Kanalları ve Logolar', color: 'red', icon: <Tv className="w-4 h-4" /> },
       { id: 'kameralar', label: 'Kamera Kodları (Otomatik)', color: 'teal', icon: <Camera className="w-4 h-4" /> },
       { id: 'rapor', label: 'Rapor Sütunları ve Oturum', color: 'green', icon: <FileBarChart className="w-4 h-4" /> },
-      { id: 'medya', label: 'Fotoğraflar ve Kısayollar', color: 'blue', icon: <Keyboard className="w-4 h-4" /> },
+      { id: 'medya', label: 'Fotoğraflar, Arama ve Kısayollar', color: 'blue', icon: <Keyboard className="w-4 h-4" /> },
       { id: 'yedek', label: 'Kurulum ve Yedekleme', color: 'indigo', icon: <ShieldCheck className="w-4 h-4" /> },
     ];
 
@@ -2118,70 +2403,143 @@ export default function App() {
                     </p>
                   </div>
                   <div className="app-card rounded-3xl divide-y b-hair overflow-hidden">
-                    {channels.map((ch) => (
-                      <div key={ch.id} className="px-5 py-3.5 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          {ch.logo_data ? (
-                            <img src={ch.logo_data} alt="" className="w-9 h-9 rounded-lg object-contain app-subtle p-1" />
-                          ) : (
-                            <IconBadge color={ch.color || 'blue'} size="sm">
-                              <Tv className="w-4 h-4" />
-                            </IconBadge>
-                          )}
-                          <div>
-                            <div className="text-sm font-medium c-1">{ch.name}</div>
-                            <div className="text-xs c-3">{ch.desc_text || `Arama kalıbı: ${ch.pattern}`}</div>
+                    {channels.map((ch) => {
+                      const isEditing = editingChannelId === ch.id;
+                      return (
+                        <div key={ch.id} className="px-5 py-3.5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {ch.logo_data ? (
+                                <img src={ch.logo_data} alt="" className="w-9 h-9 rounded-lg object-contain app-subtle p-1" />
+                              ) : (
+                                <IconBadge color={ch.color || 'blue'} size="sm">
+                                  <Tv className="w-4 h-4" />
+                                </IconBadge>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium c-1 truncate">{ch.name}</div>
+                                <div className="text-xs c-3 truncate">{ch.desc_text || `Arama kalıbı: ${ch.pattern}`}</div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => {
+                                  if (isEditing) {
+                                    setEditingChannelId(null);
+                                  } else {
+                                    setEditingChannelId(ch.id);
+                                    setEditChName(ch.name);
+                                    setEditChPattern(ch.pattern);
+                                    setEditChDesc(ch.desc_text);
+                                  }
+                                }}
+                                data-tip="Kanal adını ve eşleşme kalıbını düzenle"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium app-subtle c-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>{isEditing ? 'Kapat' : 'Düzenle'}</span>
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  const img = await api.pickImageFile();
+                                  if (!img) return;
+                                  try {
+                                    await api.setChannelLogo(ch.id, img);
+                                    setChannels(await api.listChannels());
+                                    notify(`${ch.name} logosu kaydedildi`);
+                                  } catch (e) {
+                                    notify(String(e));
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium app-subtle c-1 cursor-pointer"
+                              >
+                                {ch.logo_data ? 'Logo Değiştir' : 'Logo Ekle'}
+                              </button>
+                              <Switch
+                                checked={ch.active}
+                                onCheckedChange={async () => {
+                                  await api.toggleChannel(ch.id);
+                                  setChannels(await api.listChannels());
+                                }}
+                              />
+                              <button
+                                onClick={async () => {
+                                  await api.deleteChannel(ch.id);
+                                  setChannels(await api.listChannels());
+                                  notify(`${ch.name} silindi`);
+                                }}
+                                className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
+
+                          {isEditing && (
+                            <div className="pt-3 border-t b-hair grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                              <div className="sm:col-span-4 space-y-1">
+                                <label className="text-[11px] font-medium c-3 block">Kanal Adı</label>
+                                <input
+                                  value={editChName}
+                                  onChange={(e) => setEditChName(e.target.value)}
+                                  placeholder="Kanal adı"
+                                  className="w-full px-3 py-1.5 rounded-xl text-xs app-subtle c-1 outline-none"
+                                />
+                              </div>
+                              <div className="sm:col-span-4 space-y-1">
+                                <label className="text-[11px] font-medium c-3 block">XML Eşleşme Kelimesi</label>
+                                <input
+                                  value={editChPattern}
+                                  onChange={(e) => setEditChPattern(e.target.value)}
+                                  placeholder="XML eşleşme kelimesi"
+                                  className="w-full px-3 py-1.5 rounded-xl text-xs app-subtle c-1 outline-none"
+                                />
+                              </div>
+                              <div className="sm:col-span-4 space-y-1">
+                                <label className="text-[11px] font-medium c-3 block">Açıklama</label>
+                                <div className="flex gap-1.5">
+                                  <input
+                                    value={editChDesc}
+                                    onChange={(e) => setEditChDesc(e.target.value)}
+                                    placeholder="Açıklama"
+                                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs app-subtle c-1 outline-none"
+                                  />
+                                  <button
+                                    onClick={async () => {
+                                      try {
+                                        await api.updateChannel(ch.id, editChName, editChPattern, editChDesc);
+                                        setChannels(await api.listChannels());
+                                        setEditingChannelId(null);
+                                        await refreshDashboard();
+                                        notify('Kanal bilgileri güncellendi');
+                                      } catch (e) {
+                                        notify(String(e));
+                                      }
+                                    }}
+                                    className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-white shrink-0 cursor-pointer"
+                                    style={{ background: 'var(--blue)' }}
+                                  >
+                                    Kaydet
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-2.5">
-                          <button
-                            onClick={async () => {
-                              const img = await api.pickImageFile();
-                              if (!img) return;
-                              try {
-                                await api.setChannelLogo(ch.id, img);
-                                setChannels(await api.listChannels());
-                                notify(`${ch.name} logosu kaydedildi`);
-                              } catch (e) {
-                                notify(String(e));
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium app-subtle c-1 cursor-pointer"
-                          >
-                            {ch.logo_data ? 'Logo Değiştir' : 'Logo Ekle'}
-                          </button>
-                          <Switch
-                            checked={ch.active}
-                            onCheckedChange={async () => {
-                              await api.toggleChannel(ch.id);
-                              setChannels(await api.listChannels());
-                            }}
-                          />
-                          <button
-                            onClick={async () => {
-                              await api.deleteChannel(ch.id);
-                              setChannels(await api.listChannels());
-                              notify(`${ch.name} silindi`);
-                            }}
-                            className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   <div className="app-card rounded-3xl p-4 flex flex-wrap gap-2.5">
                     <input
                       value={newChannelName}
                       onChange={(e) => setNewChannelName(e.target.value)}
-                      placeholder="Kanal adı (ör. A Haber Radyo)"
+                      placeholder="Kanal adı"
                       className="flex-1 min-w-[160px] px-4 py-2 rounded-xl text-sm app-subtle c-1 outline-none"
                     />
                     <input
                       value={newChannelPattern}
                       onChange={(e) => setNewChannelPattern(e.target.value)}
-                      placeholder="XML eşleşme kelimesi (isteğe bağlı)"
+                      placeholder="XML eşleşme kelimesi"
                       className="flex-1 min-w-[160px] px-4 py-2 rounded-xl text-sm app-subtle c-1 outline-none"
                     />
                     <button
@@ -2239,7 +2597,7 @@ export default function App() {
                         <input
                           value={camSearch}
                           onChange={(e) => setCamSearch(e.target.value)}
-                          placeholder="Kod veya bölge ara..."
+                          placeholder="Kamera ara"
                           className="bg-transparent text-xs c-1 outline-none w-36"
                         />
                       </div>
@@ -2252,45 +2610,86 @@ export default function App() {
                             <th className="py-2.5 px-4 font-medium">Bölge / Etiket</th>
                             <th className="py-2.5 px-4 font-medium text-right">Kayıt</th>
                             <th className="py-2.5 px-4 font-medium text-center">Durum</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Sil</th>
+                            <th className="py-2.5 px-4 font-medium text-right">İşlem</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y b-hair">
-                          {filteredCams.map((cam) => (
-                            <tr key={cam.code}>
-                              <td className="py-2.5 px-5 font-semibold tabular c-1">{cam.code}</td>
-                              <td className="py-2.5 px-4 c-2">{cam.label || 'Otomatik algılandı'}</td>
-                              <td className="py-2.5 px-4 text-right tabular c-3">{cam.clip_count}</td>
-                              <td className="py-2.5 px-4 text-center">
-                                <button
-                                  onClick={async () => {
-                                    await api.updateCamera(cam.code, cam.label, !cam.excluded);
-                                    setCameras(await api.listCameras());
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg font-medium cursor-pointer"
-                                  style={
-                                    cam.excluded
-                                      ? { background: 'var(--subtle)', color: 'var(--ink-2)' }
-                                      : { background: 'var(--green-bg)', color: 'var(--green)' }
-                                  }
-                                >
-                                  {cam.excluded ? 'Hariç' : 'Dahil'}
-                                </button>
-                              </td>
-                              <td className="py-2.5 px-4 text-right">
-                                <button
-                                  onClick={async () => {
-                                    await api.deleteCamera(cam.code);
-                                    setCameras(await api.listCameras());
-                                    notify(`${cam.code} silindi`);
-                                  }}
-                                  className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {filteredCams.map((cam) => {
+                            const isEditCam = editingCamCode === cam.code;
+                            return (
+                              <tr key={cam.code}>
+                                <td className="py-2.5 px-5 font-semibold tabular c-1">{cam.code}</td>
+                                <td className="py-2.5 px-4 c-2">
+                                  {isEditCam ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        value={editCamLabel}
+                                        onChange={(e) => setEditCamLabel(e.target.value)}
+                                        placeholder="Bölge veya etiket"
+                                        className="px-2.5 py-1 rounded-lg text-xs app-subtle c-1 outline-none flex-1"
+                                      />
+                                      <button
+                                        onClick={async () => {
+                                          await api.updateCamera(cam.code, editCamLabel.trim(), cam.excluded);
+                                          setCameras(await api.listCameras());
+                                          setEditingCamCode(null);
+                                          notify(`${cam.code} etiketi güncellendi`);
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-white cursor-pointer"
+                                        style={{ background: 'var(--blue)' }}
+                                      >
+                                        Kaydet
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    cam.label || 'Otomatik algılandı'
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-4 text-right tabular c-3">{cam.clip_count}</td>
+                                <td className="py-2.5 px-4 text-center">
+                                  <button
+                                    onClick={async () => {
+                                      await api.updateCamera(cam.code, cam.label, !cam.excluded);
+                                      setCameras(await api.listCameras());
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg font-medium cursor-pointer"
+                                    style={
+                                      cam.excluded
+                                        ? { background: 'var(--subtle)', color: 'var(--ink-2)' }
+                                        : { background: 'var(--green-bg)', color: 'var(--green)' }
+                                    }
+                                  >
+                                    {cam.excluded ? 'Hariç' : 'Dahil'}
+                                  </button>
+                                </td>
+                                <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                  <button
+                                    onClick={() => {
+                                      if (isEditCam) {
+                                        setEditingCamCode(null);
+                                      } else {
+                                        setEditingCamCode(cam.code);
+                                        setEditCamLabel(cam.label);
+                                      }
+                                    }}
+                                    className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={async () => {
+                                      await api.deleteCamera(cam.code);
+                                      setCameras(await api.listCameras());
+                                      notify(`${cam.code} silindi`);
+                                    }}
+                                    className="p-1.5 rounded-lg c-3 hover:c-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2298,13 +2697,13 @@ export default function App() {
                       <input
                         value={newCamCode}
                         onChange={(e) => setNewCamCode(e.target.value)}
-                        placeholder="Kod (ör. 5G-18)"
+                        placeholder="Kamera kodu"
                         className="w-32 px-3 py-1.5 rounded-xl text-xs app-card c-1 outline-none"
                       />
                       <input
                         value={newCamLabel}
                         onChange={(e) => setNewCamLabel(e.target.value)}
-                        placeholder="İsteğe bağlı bölge veya ünite adı"
+                        placeholder="Bölge veya etiket"
                         className="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl text-xs app-card c-1 outline-none"
                       />
                       <button
@@ -2430,7 +2829,7 @@ export default function App() {
                     <div>
                       <div className="text-sm font-semibold c-1">Fotoğraf Klasöründen Toplu Eşle</div>
                       <div className="text-xs c-3 mt-0.5">
-                        Örneğin klasörde "Ahmet Kaya.jpg" varsa veritabanındaki kişiye otomatik atanır
+                        Klasördeki ad-soyad eşleşen görseller veritabanındaki kişilere otomatik atanır
                       </div>
                     </div>
                     <button
@@ -2451,6 +2850,49 @@ export default function App() {
                       <ImagePlus className="w-4 h-4" />
                       <span>Klasör Seç ve Eşle</span>
                     </button>
+                  </div>
+                  <div className="app-card rounded-3xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold c-1">Arama Katman Damlacıkları</div>
+                        <div className="text-xs c-3 mt-0.5">
+                          Arama çubuğuna odaklandığınızda sağ uçta beliren hızlı katman simgelerini seçin veya gizleyin
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => saveSearchDroplets([])}
+                        className="px-3 py-1.5 rounded-xl text-xs font-medium app-subtle c-2 hover:c-1 cursor-pointer"
+                      >
+                        Hepsini Gizle
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {ALL_SEARCH_DROPLETS.map((d) => {
+                        const Icon = d.icon;
+                        const activeList = settings?.search_droplets ?? ['Kişiler', 'Programlar', 'Konuklar'];
+                        const on = activeList.includes(d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            onClick={() => {
+                              const next = on
+                                ? activeList.filter((x) => x !== d.id)
+                                : [...activeList, d.id];
+                              saveSearchDroplets(next);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                            style={
+                              on
+                                ? { background: `var(--${d.color}-bg)`, color: `var(--${d.color})` }
+                                : { background: 'var(--subtle)', color: 'var(--ink-3)' }
+                            }
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{d.id}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="app-card rounded-3xl p-5 space-y-3">
                     <div className="text-sm font-semibold c-1">Klavye Kısayolları</div>
@@ -2479,7 +2921,7 @@ export default function App() {
                     <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium c-1">
-                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.1.0'}
+                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.2.0'}
                         </div>
                         <div className="text-xs c-3">
                           {updateInfo?.has_update

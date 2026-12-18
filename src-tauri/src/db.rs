@@ -13,7 +13,7 @@ use crate::models::{
     GroupSuggestion, PersonDetailResponse, PersonGroup, PersonSummary, ProgramSummary,
     ReportColumnsConfig,
 };
-use crate::parser::compute_abs_minutes;
+use crate::parser::{clean_location, compute_abs_minutes};
 
 pub fn app_data_dir() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -163,10 +163,30 @@ pub fn init_db(path: &Path) -> SqlResult<Connection> {
     let _ = conn.execute("ALTER TABLE clips ADD COLUMN abs_minutes INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE channels ADD COLUMN logo_data TEXT NOT NULL DEFAULT ''", []);
 
-    // Backfill abs_minutes for clips imported under v1.0.0
+    // Backfill abs_minutes for clips imported under v1.0.0 & clean dirty locations (e.g. "SURİYE /")
     backfill_abs_minutes(&conn)?;
+    cleanup_dirty_locations(&conn)?;
     seed_defaults(&conn)?;
     Ok(conn)
+}
+
+fn cleanup_dirty_locations(conn: &Connection) -> SqlResult<()> {
+    let mut stmt = conn.prepare(
+        "SELECT id, location, snippet FROM appearances WHERE location LIKE '%/' OR location LIKE '/%' OR snippet LIKE '%/'",
+    )?;
+    let dirty: Vec<(i64, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (id, loc, snip) in dirty {
+        let fixed_loc = clean_location(&loc);
+        let fixed_snip = snip.trim_matches(|c: char| matches!(c, '/' | '-' | ' ')).to_string();
+        let _ = conn.execute(
+            "UPDATE appearances SET location = ?1, snippet = ?2 WHERE id = ?3",
+            params![fixed_loc, fixed_snip, id],
+        );
+    }
+    Ok(())
 }
 
 fn backfill_abs_minutes(conn: &Connection) -> SqlResult<()> {
@@ -515,6 +535,100 @@ pub fn toggle_channel(conn: &Connection, id: i64) -> SqlResult<()> {
     Ok(())
 }
 
+pub fn update_channel(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    pattern: &str,
+    desc_text: &str,
+) -> Result<ChannelConfig, String> {
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err("Kanal adı boş olamaz".into());
+    }
+    let clean_pattern = if pattern.trim().is_empty() {
+        clean_name.to_uppercase()
+    } else {
+        pattern.trim().to_uppercase()
+    };
+    let old_name: String = conn
+        .query_row("SELECT name FROM channels WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+
+    let conflict: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM channels WHERE LOWER(name) = LOWER(?1) AND id != ?2",
+            params![clean_name, id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if conflict > 0 {
+        return Err(format!("{} adında başka bir kanal zaten var", clean_name));
+    }
+
+    conn.execute(
+        "UPDATE channels SET name = ?1, pattern = ?2, desc_text = ?3 WHERE id = ?4",
+        params![clean_name, clean_pattern, desc_text.trim(), id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    if old_name != clean_name {
+        let _ = conn.execute(
+            "UPDATE clips SET channel = ?1 WHERE channel = ?2",
+            params![clean_name, old_name],
+        );
+    }
+
+    let list = list_channels(conn).map_err(|e| e.to_string())?;
+    list.into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| "Kanal güncellenemedi".into())
+}
+
+pub fn rename_person(conn: &Connection, old_name: &str, new_name: &str) -> Result<(), String> {
+    let clean_new = new_name.trim();
+    if clean_new.is_empty() {
+        return Err("Kişi adı boş olamaz".into());
+    }
+    if old_name == clean_new {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE appearances SET person_name = ?1 WHERE person_name = ?2",
+        params![clean_new, old_name],
+    )
+    .map_err(|e| e.to_string())?;
+    // Merge group memberships without PK collision
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO person_group_members (group_id, person_name)
+         SELECT group_id, ?1 FROM person_group_members WHERE person_name = ?2",
+        params![clean_new, old_name],
+    );
+    let _ = conn.execute(
+        "DELETE FROM person_group_members WHERE person_name = ?1",
+        params![old_name],
+    );
+    let _ = conn.execute(
+        "UPDATE OR IGNORE person_photos SET person_name = ?1 WHERE person_name = ?2",
+        params![clean_new, old_name],
+    );
+    Ok(())
+}
+
+pub fn update_person_location(
+    conn: &Connection,
+    person_name: &str,
+    new_location: &str,
+) -> Result<(), String> {
+    let clean_loc = clean_location(new_location);
+    conn.execute(
+        "UPDATE appearances SET location = ?1 WHERE person_name = ?2",
+        params![clean_loc, person_name],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn delete_channel(conn: &Connection, id: i64) -> SqlResult<()> {
     conn.execute("DELETE FROM channels WHERE id = ?1", params![id])?;
     Ok(())
@@ -773,46 +887,53 @@ pub fn suggest_groups(conn: &Connection) -> SqlResult<Vec<GroupSuggestion>> {
     let mut sim: Vec<String> = simultane_set.into_iter().collect();
     sim.sort();
 
+    let existing_groups = list_groups(conn)?;
+    let existing_map: HashMap<String, HashSet<String>> = existing_groups
+        .into_iter()
+        .map(|g| {
+            (
+                g.name.to_lowercase(),
+                g.members.into_iter().collect::<HashSet<String>>(),
+            )
+        })
+        .collect();
+
     let mut out = Vec::new();
-    if !istanbul.is_empty() {
-        out.push(GroupSuggestion {
-            group_name: "İstanbul Haber".into(),
-            color: "blue".into(),
-            reason: "İstanbul ve ilçelerinden bağlanan muhabirler".into(),
-            members: istanbul,
-        });
-    }
-    if !ankara.is_empty() {
-        out.push(GroupSuggestion {
-            group_name: "Ankara Haber".into(),
-            color: "amber".into(),
-            reason: "Ankara merkez bağlantısı yapan muhabirler".into(),
-            members: ankara,
-        });
-    }
-    if !yurt.is_empty() {
-        out.push(GroupSuggestion {
-            group_name: "Yurt Haber".into(),
-            color: "teal".into(),
-            reason: "Türkiye genelindeki bölge ve il muhabirleri".into(),
-            members: yurt,
-        });
-    }
-    if !dis.is_empty() {
-        out.push(GroupSuggestion {
-            group_name: "Dış Haber".into(),
-            color: "red".into(),
-            reason: "Yurt dışı şehir ve ülkelerden bağlanan muhabirler".into(),
-            members: dis,
-        });
-    }
-    if !sim.is_empty() {
-        out.push(GroupSuggestion {
-            group_name: "Simultane".into(),
-            color: "indigo".into(),
-            reason: "Açıklamalarında simultane veya tercüman geçen kişiler".into(),
-            members: sim,
-        });
+    let candidates = [
+        ("İstanbul Haber", "blue", "İstanbul ve ilçelerinden bağlanan muhabirler", istanbul),
+        ("Ankara Haber", "amber", "Ankara merkez bağlantısı yapan muhabirler", ankara),
+        ("Yurt Haber", "teal", "Türkiye genelindeki bölge ve il muhabirleri", yurt),
+        ("Dış Haber", "red", "Yurt dışı şehir ve ülkelerden bağlanan muhabirler", dis),
+        ("Simultane", "indigo", "Açıklamalarında simultane veya tercüman geçen kişiler", sim),
+    ];
+
+    for (gname, color, reason, members) in candidates {
+        if members.is_empty() {
+            continue;
+        }
+        if let Some(existing_members) = existing_map.get(&gname.to_lowercase()) {
+            let missing: Vec<String> = members
+                .into_iter()
+                .filter(|m| !existing_members.contains(m))
+                .collect();
+            if missing.is_empty() {
+                // Already fully applied — hide this suggestion!
+                continue;
+            }
+            out.push(GroupSuggestion {
+                group_name: gname.into(),
+                color: color.into(),
+                reason: format!("Mevcut gruba {} yeni kişi eklenebilir", missing.len()),
+                members: missing,
+            });
+        } else {
+            out.push(GroupSuggestion {
+                group_name: gname.into(),
+                color: color.into(),
+                reason: reason.into(),
+                members,
+            });
+        }
     }
     Ok(out)
 }

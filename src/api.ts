@@ -41,6 +41,12 @@ export const api = {
   setChannelLogo: (channelId: number, imagePath: string) =>
     invoke<string>('cmd_set_channel_logo', { channelId, imagePath }),
   toggleChannel: (id: number) => invoke<void>('cmd_toggle_channel', { id }),
+  updateChannel: (id: number, name: string, pattern: string, descText: string) =>
+    invoke<ChannelConfig>('cmd_update_channel', { id, name, pattern, descText }),
+  renamePerson: (oldName: string, newName: string) =>
+    invoke<void>('cmd_rename_person', { oldName, newName }),
+  updatePersonLocation: (personName: string, newLocation: string) =>
+    invoke<void>('cmd_update_person_location', { personName, newLocation }),
   deleteChannel: (id: number) => invoke<void>('cmd_delete_channel', { id }),
 
   setPersonPhoto: (personName: string, imagePath: string) =>
