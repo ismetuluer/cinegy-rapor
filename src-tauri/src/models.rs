@@ -101,6 +101,8 @@ pub struct AppSettings {
     pub visible_summary_cards: Vec<String>,
     pub dashboard_widgets: Vec<DashboardWidget>,
     pub report_columns: ReportColumnsConfig,
+    pub auto_check_updates: bool,
+    pub search_droplets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

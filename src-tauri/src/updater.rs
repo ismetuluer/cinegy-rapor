@@ -1,0 +1,430 @@
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter};
+
+pub const REPO_OWNER: &str = "ismetuluer";
+pub const REPO_NAME: &str = "cinegy-rapor";
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub asset_url: String,
+    pub asset_name: String,
+    pub asset_size: u64,
+    pub sha256_url: Option<String>,
+    pub can_self_update: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateProgress {
+    pub stage: String, // "downloading" | "verifying" | "installing"
+    pub percent: u32,
+    pub downloaded_mb: f64,
+    pub total_mb: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartupUpdateStatus {
+    pub current_version: String,
+    pub just_installed_version: Option<String>,
+    pub release_url: String,
+    pub failed_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+}
+
+fn parse_semver(v: &str) -> (u64, u64, u64) {
+    let clean = v.trim().trim_start_matches(['v', 'V']);
+    let parts: Vec<u64> = clean
+        .split('.')
+        .map(|p| {
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .unwrap_or(0)
+        })
+        .collect();
+    (
+        parts.first().copied().unwrap_or(0),
+        parts.get(1).copied().unwrap_or(0),
+        parts.get(2).copied().unwrap_or(0),
+    )
+}
+
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
+}
+
+pub fn update_state_dir() -> PathBuf {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("CinegyRapor").join("guncelleme");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn can_replace_current_exe() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    let probe = parent.join(format!(".cinegy_write_probe_{}", std::process::id()));
+    match File::create(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn http_client() -> Result<Client, String> {
+    Client::builder()
+        .user_agent(format!("CinegyRapor/{}", CURRENT_VERSION))
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("Ağ istemcisi başlatılamadı: {}", e))
+}
+
+pub fn check_for_update() -> Result<UpdateInfo, String> {
+    let url = format!(
+        "https://api.github.com/repos/{}/{}/releases/latest",
+        REPO_OWNER, REPO_NAME
+    );
+    let client = http_client()?;
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| format!("GitHub güncelleme kontrolü başarısız: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub yanıt kodu: {}", resp.status()));
+    }
+
+    let rel: GhRelease = resp
+        .json()
+        .map_err(|e| format!("Sürüm bilgisi okunamadı: {}", e))?;
+
+    let latest_version = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
+    let has_update = is_newer(&latest_version, CURRENT_VERSION);
+
+    // Prefer Portable single-file EXE for seamless in-place atomic self-update; fallback to Setup EXE
+    let primary_asset = rel
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("CinegyRapor-Portable.exe"))
+        .or_else(|| {
+            rel.assets
+                .iter()
+                .find(|a| a.name.to_lowercase().ends_with("-setup.exe"))
+        });
+
+    let sha_asset = rel.assets.iter().find(|a| {
+        let low = a.name.to_lowercase();
+        low == "cinegyrapor-portable.exe.sha256" || low == "sha256sums.txt"
+    });
+
+    let (asset_url, asset_name, asset_size) = match primary_asset {
+        Some(a) => (a.browser_download_url.clone(), a.name.clone(), a.size),
+        None => (String::new(), String::new(), 0),
+    };
+
+    let can_self_update = can_replace_current_exe() && !asset_url.is_empty();
+
+    Ok(UpdateInfo {
+        current_version: CURRENT_VERSION.to_string(),
+        latest_version,
+        has_update,
+        release_url: rel.html_url,
+        release_notes: rel.body.unwrap_or_default(),
+        asset_url,
+        asset_name,
+        asset_size,
+        sha256_url: sha_asset.map(|a| a.browser_download_url.clone()),
+        can_self_update,
+    })
+}
+
+fn parse_expected_sha256(text: &str, target_file: &str) -> Option<String> {
+    let target_low = target_file.to_lowercase();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hex = parts.next()?;
+        if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            match parts.next() {
+                None => return Some(hex.to_lowercase()),
+                Some(fname) => {
+                    let clean_name = fname.trim_start_matches('*').to_lowercase();
+                    if clean_name == target_low || clean_name.ends_with(&target_low) {
+                        return Some(hex.to_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn compute_sha256_hex(path: &Path) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| format!("Dosya açılamadı: {}", e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+pub fn download_and_install(
+    app: &AppHandle,
+    info: &UpdateInfo,
+    mark_pending_version: impl FnOnce(&str),
+) -> Result<(), String> {
+    if info.asset_url.is_empty() {
+        return Err("İndirilebilir güncelleme paketi bulunamadı".into());
+    }
+
+    let current_exe = std::env::current_exe().map_err(|e| format!("Çalışan exe yolu bulunamadı: {}", e))?;
+    let state_dir = update_state_dir();
+    let failure_file = state_dir.join("hata.txt");
+    let _ = fs::remove_file(&failure_file);
+
+    let is_installer_setup = info.asset_name.to_lowercase().ends_with("-setup.exe");
+
+    // Stage download next to running exe if portable & writable (same volume = atomic rename), else state_dir
+    let stage_dir = if !is_installer_setup && can_replace_current_exe() {
+        current_exe.parent().unwrap_or(&state_dir).to_path_buf()
+    } else {
+        state_dir.clone()
+    };
+
+    let staged_exe = stage_dir.join(format!(".cinegy_new_{}.exe", info.latest_version));
+    let _ = fs::remove_file(&staged_exe);
+
+    let client = http_client()?;
+    let mut resp = client
+        .get(&info.asset_url)
+        .send()
+        .map_err(|e| format!("Güncelleme indirilemedi: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("İndirme hatası: HTTP {}", resp.status()));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(info.asset_size).max(1);
+    let mut out = File::create(&staged_exe).map_err(|e| format!("Geçici dosya oluşturulamadı: {}", e))?;
+
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u32 = 999;
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| format!("İndirme kesildi: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n]).map_err(|e| format!("Yazma hatası: {}", e))?;
+        downloaded += n as u64;
+        let pct = ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as u32;
+        if pct != last_pct {
+            last_pct = pct;
+            let _ = app.emit(
+                "update-progress",
+                UpdateProgress {
+                    stage: "downloading".into(),
+                    percent: pct,
+                    downloaded_mb: (downloaded as f64) / (1024.0 * 1024.0),
+                    total_mb: (total_bytes as f64) / (1024.0 * 1024.0),
+                },
+            );
+        }
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    drop(out);
+
+    // SHA-256 verification (mirrors nxtr/selfupdate.py)
+    let _ = app.emit(
+        "update-progress",
+        UpdateProgress {
+            stage: "verifying".into(),
+            percent: 100,
+            downloaded_mb: (downloaded as f64) / (1024.0 * 1024.0),
+            total_mb: (total_bytes as f64) / (1024.0 * 1024.0),
+        },
+    );
+
+    if let Some(ref sha_url) = info.sha256_url {
+        if let Ok(sha_resp) = client.get(sha_url).send() {
+            if sha_resp.status().is_success() {
+                if let Ok(text) = sha_resp.text() {
+                    if let Some(expected) = parse_expected_sha256(&text, &info.asset_name) {
+                        let actual = compute_sha256_hex(&staged_exe)?;
+                        if actual != expected {
+                            let _ = fs::remove_file(&staged_exe);
+                            return Err("SHA-256 doğrulaması eşleşmedi; dosya bozuk olabilir, kurulum iptal edildi".into());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "update-progress",
+        UpdateProgress {
+            stage: "installing".into(),
+            percent: 100,
+            downloaded_mb: (downloaded as f64) / (1024.0 * 1024.0),
+            total_mb: (total_bytes as f64) / (1024.0 * 1024.0),
+        },
+    );
+
+    mark_pending_version(&info.latest_version);
+
+    if is_installer_setup {
+        // Silent NSIS installer launch
+        Command::new(&staged_exe)
+            .arg("/S")
+            .spawn()
+            .map_err(|e| format!("Kurulum başlatılamadı: {}", e))?;
+        app.exit(0);
+        return Ok(());
+    }
+
+    // Portable atomic self-update PowerShell helper (wait PID -> backup -> move -> relaunch -> rollback on error)
+    let pid = std::process::id();
+    let script_path = state_dir.join("guncelle.ps1");
+    let target_str = current_exe.to_string_lossy().replace('\'', "''");
+    let staged_str = staged_exe.to_string_lossy().replace('\'', "''");
+    let backup_str = format!("{}.bak", target_str);
+    let fail_str = failure_file.to_string_lossy().replace('\'', "''");
+
+    let ps_script = format!(
+        r#"
+$ErrorActionPreference = 'Stop'
+$targetPid = {pid}
+$targetExe = '{target_str}'
+$stagedExe = '{staged_str}'
+$backupExe = '{backup_str}'
+$failFile  = '{fail_str}'
+
+# Wait for app exit (up to 60s)
+for ($i = 0; $i -lt 120; $i++) {{
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+
+$swapped = $false
+try {{
+    if (Test-Path $backupExe) {{ Remove-Item -Force $backupExe -ErrorAction SilentlyContinue }}
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {{
+        try {{
+            Move-Item -LiteralPath $targetExe -Destination $backupExe -Force
+            Move-Item -LiteralPath $stagedExe -Destination $targetExe -Force
+            $swapped = $true
+            break
+        }} catch {{
+            Start-Sleep -Milliseconds 600
+        }}
+    }}
+    if (-not $swapped) {{
+        throw "Dosya başka bir işlem tarafından kilitli olduğu için değiştirilemedi."
+    }}
+    Start-Process -FilePath $targetExe
+    Start-Sleep -Seconds 2
+    if (Test-Path $backupExe) {{ Remove-Item -Force $backupExe -ErrorAction SilentlyContinue }}
+}} catch {{
+    $msg = $_.Exception.Message
+    Set-Content -Path $failFile -Value $msg -Encoding UTF8
+    if ((Test-Path $backupExe) -and (-not (Test-Path $targetExe))) {{
+        Move-Item -LiteralPath $backupExe -Destination $targetExe -Force -ErrorAction SilentlyContinue
+    }}
+    if (Test-Path $stagedExe) {{ Remove-Item -Force $stagedExe -ErrorAction SilentlyContinue }}
+    if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
+}}
+"#
+    );
+
+    fs::write(&script_path, ps_script).map_err(|e| format!("Güncelleme betiği yazılamadı: {}", e))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Güncelleme yardımcısı başlatılamadı: {}", e))?;
+    }
+
+    app.exit(0);
+    Ok(())
+}
+
+pub fn take_startup_status(pending_version: Option<String>) -> StartupUpdateStatus {
+    let fail_file = update_state_dir().join("hata.txt");
+    let failed_reason = if fail_file.exists() {
+        let msg = fs::read_to_string(&fail_file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let _ = fs::remove_file(&fail_file);
+        msg
+    } else {
+        None
+    };
+
+    let just_installed_version = pending_version.filter(|v| v == CURRENT_VERSION);
+    let release_url = format!(
+        "https://github.com/{}/{}/releases/tag/v{}",
+        REPO_OWNER, REPO_NAME, CURRENT_VERSION
+    );
+
+    StartupUpdateStatus {
+        current_version: CURRENT_VERSION.to_string(),
+        just_installed_version,
+        release_url,
+        failed_reason,
+    }
+}

@@ -2,19 +2,22 @@ pub mod db;
 pub mod excel;
 pub mod models;
 pub mod parser;
+pub mod updater;
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::models::{
     AppSettings, ArchivePack, BulkPhotoResult, CameraEntry, ChannelConfig, ClipRecord,
     DashboardQuery, DashboardResponse, DatabaseQuery, ExportRequest, GroupSuggestion,
     ImportResult, PersonDetailResponse, PersonGroup,
 };
+use crate::updater::{StartupUpdateStatus, UpdateInfo};
 
 pub struct AppState {
     pub conn: Mutex<Connection>,
@@ -265,6 +268,63 @@ fn cmd_restore_database(state: State<'_, AppState>, src_path: String) -> Result<
     Ok(())
 }
 
+#[tauri::command]
+async fn cmd_check_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_for_update)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    info: UpdateInfo,
+) -> Result<(), String> {
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_install(&app, &info, |ver| {
+            if let Ok(conn) = db::init_db(&db_path) {
+                let _ = db::update_setting(&conn, "pending_update_version", ver);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_take_update_status(state: State<'_, AppState>) -> Result<StartupUpdateStatus, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let pending: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'pending_update_version'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()
+        .filter(|s: &String| !s.is_empty());
+    if pending.is_some() {
+        let _ = db::update_setting(&conn, "pending_update_version", "");
+    }
+    Ok(updater::take_startup_status(pending))
+}
+
+#[tauri::command]
+fn cmd_open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("Yalnızca GitHub bağlantıları açılabilir".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let db_path = db::default_db_path();
@@ -307,6 +367,10 @@ pub fn run() {
             cmd_export_report,
             cmd_backup_database,
             cmd_restore_database,
+            cmd_check_update,
+            cmd_download_and_install_update,
+            cmd_take_update_status,
+            cmd_open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("Uygulama başlatılırken hata oluştu");

@@ -96,7 +96,7 @@ export const InteractiveChart: React.FC<ChartsProps> = ({
             >
               <span className={`text-xs tabular ${peak ? 'font-semibold c-1' : 'c-3'}`}>{v}</span>
               <div
-                className="w-full rounded-t-lg transition-opacity"
+                className="morph-bar w-full rounded-t-lg"
                 style={{
                   height: `${h}%`,
                   background: peak ? 'var(--red)' : 'var(--blue)',

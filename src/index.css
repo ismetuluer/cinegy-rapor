@@ -39,9 +39,11 @@ td,
   --ink-1: #1d1d1f;
   --ink-2: #515154;
   --ink-3: #86868b;
-  --glass-bg: rgba(255, 255, 255, 0.84);
-  --glass-border: rgba(0, 0, 0, 0.09);
-  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-lens: rgba(255, 255, 255, 0.96);
+  --glass-border: rgba(0, 0, 0, 0.085);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --rim-light: rgba(255, 255, 255, 0.82);
   --blue: #0071e3;
   --blue-bg: rgba(0, 113, 227, 0.10);
   --red: #e03131;
@@ -66,9 +68,11 @@ td,
   --ink-1: #f5f5f7;
   --ink-2: #a1a1a6;
   --ink-3: #787880;
-  --glass-bg: rgba(28, 28, 32, 0.86);
+  --glass-bg: rgba(28, 28, 34, 0.82);
+  --glass-lens: rgba(52, 52, 60, 0.94);
   --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --rim-light: rgba(255, 255, 255, 0.16);
   --blue: #2997ff;
   --blue-bg: rgba(41, 151, 255, 0.15);
   --red: #ff5c5c;
@@ -104,10 +108,153 @@ td,
 /* Proper Theme-Synced Liquid Glass Chrome (Fixes Light/Dark Mismatch) */
 .glass-chrome {
   background: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
+}
+
+/* Pointer-Tracking Specular Glass Rim (calm optical sheen, zero neon) */
+.lg-specular {
+  position: relative;
+  overflow: hidden;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 180ms ease,
+              box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lg-specular::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), var(--rim-light), transparent 70%);
+}
+.lg-specular:hover::before {
+  opacity: 0.42;
+}
+.lg-specular:hover {
+  transform: translateY(-1px);
+}
+.lg-specular:active {
+  transform: translateY(0) scale(0.985);
+}
+
+/* Sliding Liquid Lens Nav (interruptible spring track) */
+.lens-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px;
+  border-radius: 18px;
+}
+.lens-thumb {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  border-radius: 13px;
+  background: var(--glass-lens);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+              width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+.lens-item {
+  position: relative;
+  z-index: 1;
+  transition: color 180ms ease, transform 150ms ease;
+}
+.lens-item:active {
+  transform: scale(0.96);
+}
+
+/* GlassActionButton "Merge" (Auto-Updater) */
+.merge-wrap {
+  display: inline-flex;
+  align-items: center;
+  transition: gap 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.merge-wrap.separated {
+  gap: 6px;
+}
+.merge-wrap.merged {
+  gap: 0px;
+}
+.merge-droplet {
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 200ms ease,
+              width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.merge-wrap.merged .merge-droplet {
+  width: 0px !important;
+  opacity: 0;
+  transform: scale(0.5) translateX(-10px);
+  overflow: hidden;
+  border-width: 0;
+  padding: 0;
+}
+
+/* Interruptible Expanding Search / Popovers / Slide-Over Drawer (interrupt-ui rules) */
+.interrupt-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-5px);
+  pointer-events: none;
+  transition: grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 180ms ease,
+              transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.interrupt-expand.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.interrupt-expand > div {
+  overflow: hidden;
+}
+
+.interrupt-popover {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 170ms ease, transform 230ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.interrupt-popover.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.interrupt-drawer-bg {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.interrupt-drawer-bg.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.interrupt-drawer {
+  transform: translateX(106%);
+  pointer-events: none;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.interrupt-drawer.open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* Smooth Morphing Chart Bars */
+.morph-bar {
+  transition: height 400ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 260ms ease,
+              opacity 260ms ease;
 }
 
 .b-hair {

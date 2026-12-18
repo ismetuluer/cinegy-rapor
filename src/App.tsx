@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { listen } from '@tauri-apps/api/event';
 import { Switch, Spinner } from 'glisse';
 import {
   Radio,
@@ -33,10 +34,14 @@ import {
   X,
   Keyboard,
   Printer,
+  RefreshCw,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from './api';
 import { InteractiveChart, MONTHS, MONTHS_SHORT, type ChartKind } from './components/Charts';
 import { ReportModal, type ReportFormat } from './components/ReportModal';
+import { LiquidSearch } from './components/LiquidSearch';
+import { UpdateButton } from './components/UpdateButton';
 import type {
   AppSettings,
   ArchivePack,
@@ -50,6 +55,9 @@ import type {
   PersonDetailResponse,
   PersonGroup,
   ReportColumnsConfig,
+  StartupUpdateStatus,
+  UpdateInfo,
+  UpdateProgress,
 } from './types';
 
 type Screen = 'wizard' | 'home' | 'detail' | 'groups' | 'database' | 'settings' | 'pdf_preview';
@@ -179,6 +187,25 @@ export default function App() {
   const [reportPersonFilter, setReportPersonFilter] = useState<string | null>(null);
   const [pdfTitle, setPdfTitle] = useState('');
 
+  // Auto-Updater state (nxtr pattern)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [startupNotice, setStartupNotice] = useState<StartupUpdateStatus | null>(null);
+
+  // Interruptible Quick-Preview Slide-Over Drawer state
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerDetail, setDrawerDetail] = useState<PersonDetailResponse | null>(null);
+
+  // Sliding Liquid Lens navigation refs
+  const navTrackRef = useRef<HTMLElement>(null);
+  const [lensStyle, setLensStyle] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
+
   // Persisted data
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
@@ -224,6 +251,75 @@ export default function App() {
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   }, [dark]);
 
+  // Global pointer tracker for subtle Liquid Glass specular rim sheen
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest('.lg-specular') as HTMLElement | null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      el.style.setProperty('--my', `${e.clientY - r.top}px`);
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onMove);
+  }, []);
+
+  // Measure sliding Liquid Glass lens thumb position across top nav items
+  const syncNavLens = useCallback(() => {
+    const track = navTrackRef.current;
+    if (!track) return;
+    const activeBtn = track.querySelector('[data-nav-active="true"]') as HTMLElement | null;
+    if (!activeBtn) {
+      setLensStyle((prev) => ({ ...prev, ready: false }));
+      return;
+    }
+    setLensStyle({ left: activeBtn.offsetLeft, width: activeBtn.offsetWidth, ready: true });
+  }, []);
+
+  useLayoutEffect(() => {
+    syncNavLens();
+    window.addEventListener('resize', syncNavLens);
+    return () => window.removeEventListener('resize', syncNavLens);
+  }, [screen, syncNavLens]);
+
+  // Startup update status ("v2.1.0 kuruldu") + silent background check + progress listener
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<UpdateProgress>('update-progress', (ev) => {
+      setUpdateProgress(ev.payload);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    api
+      .takeUpdateStatus()
+      .then((st) => {
+        if (st.just_installed_version || st.failed_reason) {
+          setStartupNotice(st);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!settings?.auto_check_updates) return;
+    const t = setTimeout(() => {
+      api
+        .checkUpdate()
+        .then((info) => {
+          if (info.has_update) setUpdateInfo(info);
+        })
+        .catch(() => {});
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [settings?.auto_check_updates]);
+
   // Native Desktop Keyboard Shortcuts & Suppress Browser Ctrl+A / Context Menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -252,6 +348,10 @@ export default function App() {
       } else if (e.key === 'Escape') {
         setChannelMenuOpen(false);
         setReportModalOpen(false);
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          return;
+        }
         if (screen === 'detail' || screen === 'pdf_preview') setScreen('home');
       }
     };
@@ -382,6 +482,7 @@ export default function App() {
   }, [handleImportPaths]);
 
   const handleOpenPerson = async (name: string) => {
+    setDrawerOpen(false);
     setBusy(true);
     try {
       const detail = await api.queryPersonDetail(name, buildQuery());
@@ -392,6 +493,57 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleQuickPreviewPerson = async (name: string) => {
+    setDrawerOpen(true);
+    try {
+      const detail = await api.queryPersonDetail(name, buildQuery());
+      setDrawerDetail(detail);
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const handleStartUpdate = async () => {
+    if (!updateInfo || updating) return;
+    if (!updateInfo.can_self_update) {
+      await api.openExternalUrl(updateInfo.release_url).catch(() => {});
+      notify('Tarayıcıda yeni sürüm sayfası açıldı');
+      return;
+    }
+    setUpdating(true);
+    setUpdateProgress({ stage: 'downloading', percent: 0, downloaded_mb: 0, total_mb: 0 });
+    try {
+      await api.downloadAndInstallUpdate(updateInfo);
+    } catch (e) {
+      setUpdating(false);
+      setUpdateProgress(null);
+      notify(`Güncelleme hatası: ${String(e)}`);
+    }
+  };
+
+  const handleManualCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkUpdate();
+      setUpdateInfo(info);
+      if (info.has_update) {
+        notify(`Yeni sürüm bulundu: v${info.latest_version}`);
+      } else {
+        notify(`Uygulama güncel (v${info.current_version})`);
+      }
+    } catch (e) {
+      notify(`Denetim başarısız: ${String(e)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const saveSearchDroplets = async (nextDroplets: string[]) => {
+    if (!settings) return;
+    setSettings({ ...settings, search_droplets: nextDroplets });
+    await api.updateSetting('search_droplets', JSON.stringify(nextDroplets));
   };
 
   // Dynamic context-aware report filename & title builder
@@ -535,42 +687,61 @@ export default function App() {
         </div>
       </button>
 
-      {/* Theme-Synced Liquid Glass Nav Bar */}
-      <nav className="glass-chrome rounded-2xl p-1.5 flex items-center gap-1">
+      {/* Theme-Synced Sliding Liquid Glass Lens Nav Bar */}
+      <nav ref={navTrackRef} className="lens-track glass-chrome">
+        {lensStyle.ready && (
+          <div
+            className="lens-thumb"
+            style={{
+              width: `${lensStyle.width}px`,
+              transform: `translateX(${lensStyle.left}px)`,
+            }}
+          />
+        )}
         {(
           [
             { id: 'home', label: 'Özet', icon: <Home className="w-3.5 h-3.5" />, color: 'blue', tip: 'Özet kartları, canlı filtreler ve grafikler' },
             { id: 'groups', label: 'Kişi Grupları', icon: <Tag className="w-3.5 h-3.5" />, color: 'indigo', tip: 'Akıllı önerilerle veya elle kişi grupları oluşturun' },
             { id: 'database', label: 'Veritabanı', icon: <Database className="w-3.5 h-3.5" />, color: 'teal', tip: 'Yüklü XML paketleri ve tüm yayın kayıtları' },
-            { id: 'settings', label: 'Ayarlar', icon: <Settings className="w-3.5 h-3.5" />, color: 'amber', tip: 'Kanallar, logolar, kameralar, sütunlar ve yedekleme' },
+            { id: 'settings', label: 'Ayarlar', icon: <Settings className="w-3.5 h-3.5" />, color: 'amber', tip: 'Kanallar, logolar, kameralar, sütunlar ve güncellemeler' },
           ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            onClick={() => {
-              setScreen(item.id);
-              setChannelMenuOpen(false);
-            }}
-            data-tip={item.tip}
-            data-tip-pos="bottom"
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-              screen === item.id ? 'app-card c-1' : 'c-2 hover:c-1'
-            }`}
-          >
-            <IconBadge color={item.color} size="sm">
-              {item.icon}
-            </IconBadge>
-            <span>{item.label}</span>
-          </button>
-        ))}
+        ).map((item) => {
+          const isAct = screen === item.id || (item.id === 'home' && screen === 'detail');
+          return (
+            <button
+              key={item.id}
+              data-nav-active={isAct ? 'true' : 'false'}
+              onClick={() => {
+                setScreen(item.id);
+                setChannelMenuOpen(false);
+              }}
+              data-tip={item.tip}
+              data-tip-pos="bottom"
+              className={`lens-item inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium cursor-pointer ${
+                isAct ? 'c-1' : 'c-2 hover:c-1'
+              }`}
+            >
+              <IconBadge color={item.color} size="sm">
+                {item.icon}
+              </IconBadge>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <div className="flex items-center gap-2">
+        <UpdateButton
+          info={updateInfo}
+          progress={updateProgress}
+          updating={updating}
+          onStartUpdate={handleStartUpdate}
+        />
         <button
           onClick={handleToggleTheme}
           data-tip={dark ? 'Açık temaya geç' : 'Koyu temaya geç'}
           data-tip-pos="bottom"
-          className="p-2.5 rounded-xl app-card c-2 hover:c-1 cursor-pointer"
+          className="lg-specular p-2.5 rounded-xl app-card c-2 hover:c-1 cursor-pointer"
         >
           {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -578,7 +749,7 @@ export default function App() {
           onClick={() => setScreen('wizard')}
           data-tip="Yeni XML dosyası veya klasör içe aktar (Ctrl+I)"
           data-tip-pos="bottom"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium app-card c-1 hover:opacity-85 cursor-pointer"
+          className="lg-specular inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium app-card c-1 cursor-pointer"
         >
           <Upload className="w-4 h-4" />
           <span className="hidden sm:inline">XML İçe Aktar</span>
@@ -591,7 +762,7 @@ export default function App() {
           data-tip="Excel, Word veya Grafikli PDF raporu oluştur (Ctrl+R)"
           data-tip-pos="bottom"
           data-tip-align="right"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-white hover:opacity-90 cursor-pointer"
+          className="lg-specular inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-white cursor-pointer"
           style={{ background: 'var(--blue)' }}
         >
           <FileBarChart className="w-4 h-4" />
@@ -781,32 +952,33 @@ export default function App() {
       <>
         {renderTopBar()}
         <main className="max-w-[1260px] mx-auto px-6 py-6 space-y-6 pb-16">
-          {/* Spotlight Search + Floating Overlay Channel Filter + Group + Year + Customize Toggle */}
+          {/* Liquid Glass Multi-Layer Search (Customizable Droplets!) + Channel / Group / Year */}
           <section className="app-card rounded-3xl p-4 sm:p-5 space-y-3.5 relative z-30">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex-1 min-w-[220px] flex items-center gap-3 px-4 py-2.5 rounded-2xl app-subtle">
-                <Search className="w-4 h-4 c-3 shrink-0" />
-                <input
-                  ref={searchInputRef}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Kişi, sunucu, program, şehir veya konu ara (Ctrl+K)..."
-                  className="flex-1 bg-transparent text-sm c-1 outline-none"
-                />
-                {search && (
-                  <button onClick={() => setSearch('')} className="text-xs c-3 hover:c-1 cursor-pointer">
-                    Temizle
-                  </button>
-                )}
-              </div>
+            <div className="flex flex-wrap items-start gap-2.5">
+              <LiquidSearch
+                inputRef={searchInputRef}
+                search={search}
+                onSearchChange={setSearch}
+                enabledDroplets={settings?.search_droplets ?? ['Kişiler', 'Programlar', 'Konuklar']}
+                onSaveDroplets={saveSearchDroplets}
+                dashboard={dashboard}
+                groups={groups}
+                onQuickPreviewPerson={handleQuickPreviewPerson}
+                onSelectProgramView={(term) => {
+                  setCategory('sunucu');
+                  setSearch(term);
+                }}
+                onSelectGroup={(gid) => setSelectedGroupId(gid)}
+                onSelectCategory={(cid) => setCategory(cid)}
+              />
 
-              {/* Channel Dropdown — Floats cleanly over content with backdrop! */}
-              <div className="relative">
+              {/* Interruptible Channel Popover — Always mounted, zero jump! */}
+              <div className="relative pt-0.5">
                 <button
                   onClick={() => setChannelMenuOpen((o) => !o)}
                   data-tip="Aktif kanalları buradan anında seçebilirsiniz"
                   data-tip-pos="bottom"
-                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer"
+                  className="lg-specular inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer"
                   style={{ background: 'var(--red-bg)', color: 'var(--red)' }}
                 >
                   {singleActiveChannel?.logo_data ? (
@@ -818,54 +990,53 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
                 {channelMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setChannelMenuOpen(false)}
-                    />
-                    <div className="glass-chrome absolute right-0 top-[calc(100%+8px)] w-64 rounded-2xl p-2 z-50 space-y-1">
-                      <div className="px-2.5 py-1 text-[11px] c-3 font-medium">Anlık Kanal Seçimi</div>
-                      {channels.map((ch) => (
-                        <button
-                          key={ch.id}
-                          onClick={async () => {
-                            await api.toggleChannel(ch.id);
-                            setChannels(await api.listChannels());
-                          }}
-                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
-                            ch.active ? 'app-card font-medium c-1' : 'c-2 hover:c-1'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 truncate">
-                            {ch.logo_data && (
-                              <img src={ch.logo_data} alt="" className="w-4 h-4 rounded object-contain shrink-0" />
-                            )}
-                            <span className="truncate">{ch.name}</span>
-                          </span>
-                          <span
-                            className="w-4 h-4 rounded flex items-center justify-center shrink-0"
-                            style={ch.active ? { background: 'var(--blue)', color: '#fff' } : { background: 'var(--subtle)' }}
-                          >
-                            {ch.active && <Check className="w-3 h-3" />}
-                          </span>
-                        </button>
-                      ))}
-                      <div className="pt-1 border-t b-hair">
-                        <button
-                          onClick={() => {
-                            setChannelMenuOpen(false);
-                            setSettingsTab('kanallar');
-                            setScreen('settings');
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-xl text-xs text-left font-medium cursor-pointer"
-                          style={{ color: 'var(--blue)' }}
-                        >
-                          + Yeni kanal veya logo ekle (Ayarlar)
-                        </button>
-                      </div>
-                    </div>
-                  </>
+                  <div className="fixed inset-0 z-40" onClick={() => setChannelMenuOpen(false)} />
                 )}
+                <div
+                  className={`interrupt-popover glass-chrome absolute right-0 top-[calc(100%+8px)] w-64 rounded-2xl p-2 z-50 space-y-1 ${
+                    channelMenuOpen ? 'open' : ''
+                  }`}
+                >
+                  <div className="px-2.5 py-1 text-[11px] c-3 font-medium">Anlık Kanal Seçimi</div>
+                  {channels.map((ch) => (
+                    <button
+                      key={ch.id}
+                      onClick={async () => {
+                        await api.toggleChannel(ch.id);
+                        setChannels(await api.listChannels());
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer ${
+                        ch.active ? 'app-card font-medium c-1' : 'c-2 hover:c-1'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        {ch.logo_data && (
+                          <img src={ch.logo_data} alt="" className="w-4 h-4 rounded object-contain shrink-0" />
+                        )}
+                        <span className="truncate">{ch.name}</span>
+                      </span>
+                      <span
+                        className="w-4 h-4 rounded flex items-center justify-center shrink-0"
+                        style={ch.active ? { background: 'var(--blue)', color: '#fff' } : { background: 'var(--subtle)' }}
+                      >
+                        {ch.active && <Check className="w-3 h-3" />}
+                      </span>
+                    </button>
+                  ))}
+                  <div className="pt-1 border-t b-hair">
+                    <button
+                      onClick={() => {
+                        setChannelMenuOpen(false);
+                        setSettingsTab('kanallar');
+                        setScreen('settings');
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs text-left font-medium cursor-pointer"
+                      style={{ color: 'var(--blue)' }}
+                    >
+                      + Yeni kanal veya logo ekle (Ayarlar)
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <select
@@ -873,7 +1044,7 @@ export default function App() {
                 onChange={(e) => setSelectedGroupId(e.target.value ? Number(e.target.value) : null)}
                 data-tip="Oluşturduğunuz özel kişi gruplarına göre filtreler"
                 data-tip-pos="bottom"
-                className="px-3.5 py-2.5 rounded-2xl text-xs font-medium outline-none cursor-pointer"
+                className="px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium outline-none cursor-pointer"
                 style={{ background: 'var(--indigo-bg)', color: 'var(--indigo)' }}
               >
                 <option value="">Grup: Tüm Kişiler</option>
@@ -889,7 +1060,7 @@ export default function App() {
                 onChange={(e) => setSelectedYear(e.target.value)}
                 data-tip="Rapor yılını doğrudan buradan değiştirin"
                 data-tip-pos="bottom"
-                className="px-3.5 py-2.5 rounded-2xl text-xs font-medium app-subtle c-1 outline-none cursor-pointer"
+                className="px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium app-subtle c-1 outline-none cursor-pointer"
               >
                 <option value="Tümü">Yıl: Tümü</option>
                 {years.map((y) => (
@@ -904,8 +1075,8 @@ export default function App() {
                 data-tip="Özet kartlarını ve grafik bileşenlerini taşıyın, ekleyin veya kaldırın"
                 data-tip-pos="bottom"
                 data-tip-align="right"
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-medium cursor-pointer transition-colors ${
-                  editHomeMode ? 'text-white' : 'app-subtle c-1 hover:opacity-85'
+                className={`lg-specular inline-flex items-center gap-1.5 px-3.5 py-2.5 mt-0.5 rounded-2xl text-xs font-medium cursor-pointer ${
+                  editHomeMode ? 'text-white' : 'app-subtle c-1'
                 }`}
                 style={editHomeMode ? { background: 'var(--blue)' } : undefined}
               >
@@ -1002,8 +1173,8 @@ export default function App() {
                 <div
                   key={cid}
                   onClick={() => !editHomeMode && setCategory(cid)}
-                  className={`app-card rounded-3xl p-5 text-left transition-all ${
-                    !editHomeMode ? 'cursor-pointer hover:-translate-y-0.5' : ''
+                  className={`lg-specular app-card rounded-3xl p-5 text-left ${
+                    !editHomeMode ? 'cursor-pointer' : ''
                   } ${on ? 'ring-2 ring-[var(--blue)]' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -2303,8 +2474,57 @@ export default function App() {
 
               {settingsTab === 'yedek' && (
                 <>
-                  <h2 className="text-xl font-semibold m-0">Kurulum, Portable Mod ve Yedekleme</h2>
+                  <h2 className="text-xl font-semibold m-0">Otomatik Güncelleme, Kurulum ve Yedekleme</h2>
                   <div className="app-card rounded-3xl divide-y b-hair">
+                    <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium c-1">
+                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.1.0'}
+                        </div>
+                        <div className="text-xs c-3">
+                          {updateInfo?.has_update
+                            ? `Yeni sürüm hazır: v${updateInfo.latest_version}`
+                            : 'GitHub Sürümler üzerinden tek tıkla arka plan güncellemesi'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {updateInfo?.has_update && (
+                          <button
+                            onClick={handleStartUpdate}
+                            disabled={updating}
+                            className="lg-specular px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                            style={{ background: 'var(--green)' }}
+                          >
+                            {updating ? 'Güncelleniyor...' : `v${updateInfo.latest_version} Kur`}
+                          </button>
+                        )}
+                        <button
+                          onClick={handleManualCheckUpdate}
+                          disabled={checkingUpdate}
+                          className="lg-specular inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium app-subtle c-1 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                          <span>{checkingUpdate ? 'Denetleniyor...' : 'Güncellemeleri Denetle'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="px-5 py-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium c-1">Açılışta Sessiz Güncelleme Denetimi</div>
+                        <div className="text-xs c-3">
+                          Yeni sürüm bulunduğunda üst çubukta tek tıkla Güncelle düğmesi belirir
+                        </div>
+                      </div>
+                      <Switch
+                        checked={settings?.auto_check_updates ?? true}
+                        onCheckedChange={async (checked) => {
+                          await api.updateSetting('auto_check_updates', checked ? 'true' : 'false');
+                          setSettings(await api.getSettings());
+                        }}
+                      />
+                    </div>
+
                     <div className="px-5 py-4 flex items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium c-1">Güncellemelerde Veri Koruması</div>
@@ -2319,6 +2539,7 @@ export default function App() {
                         Aktif
                       </span>
                     </div>
+
                     <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium c-1">Tam Yedek Al veya Geri Yükle</div>
@@ -2394,6 +2615,110 @@ export default function App() {
           dashboard={dashboard}
           activeGroup={groups.find((g) => g.id === selectedGroupId) ?? null}
         />
+      )}
+
+      {/* Interruptible Slide-Over Quick Preview Drawer (always mounted, zero jump) */}
+      <div
+        onClick={() => setDrawerOpen(false)}
+        className={`interrupt-drawer-bg fixed inset-0 z-40 no-print ${drawerOpen ? 'open' : ''}`}
+        style={{ background: 'rgba(0,0,0,0.26)' }}
+      />
+      <aside
+        className={`interrupt-drawer fixed right-4 top-16 bottom-4 w-[390px] max-w-[calc(100vw-32px)] z-50 glass-chrome rounded-3xl p-5 flex flex-col justify-between no-print ${
+          drawerOpen ? 'open' : ''
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3 pb-3 border-b b-hair">
+          <div className="min-w-0">
+            <div className="text-[11px] c-3">Hızlı Önizleme</div>
+            <div className="text-base font-semibold c-1 truncate">
+              {drawerDetail?.name ?? 'Yükleniyor...'}
+            </div>
+            {drawerDetail && (
+              <div className="text-xs c-2">
+                {drawerDetail.total} kayıt {drawerDetail.top_location ? `· ${drawerDetail.top_location}` : ''}
+              </div>
+            )}
+          </div>
+          <button
+            onClick={() => setDrawerOpen(false)}
+            className="p-1.5 rounded-xl app-subtle c-2 hover:c-1 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto scroll-clean py-3 space-y-2">
+          {(drawerDetail?.clips ?? []).slice(0, 12).map((cl, idx) => (
+            <div key={idx} className="app-card rounded-2xl p-3 space-y-1 text-xs">
+              <div className="flex items-center justify-between c-3 tabular">
+                <span>{cl.date_str}</span>
+                <span>{cl.channel}</span>
+              </div>
+              <div className="font-medium c-1 truncate">
+                {cl.presenter ? `${cl.presenter} · ${cl.program_name}` : cl.clip_name}
+              </div>
+              <div className="c-2 truncate">{cl.snippet || cl.location || cl.role}</div>
+            </div>
+          ))}
+        </div>
+
+        {drawerDetail && (
+          <div className="pt-3 border-t b-hair flex gap-2">
+            <button
+              onClick={() => handleOpenPerson(drawerDetail.name)}
+              className="lg-specular flex-1 py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer"
+              style={{ background: 'var(--blue)' }}
+            >
+              Tam Kişi Sayfasına Git →
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Startup Update Notice ("v2.1.0 kuruldu · Yenilikler" or failure alert) */}
+      {startupNotice && (
+        <div className="fixed bottom-6 right-6 z-50 glass-chrome rounded-2xl px-4 py-3 flex items-center gap-3 max-w-sm no-print">
+          <div
+            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-semibold"
+            style={
+              startupNotice.failed_reason
+                ? { background: 'var(--red-bg)', color: 'var(--red)' }
+                : { background: 'var(--green-bg)', color: 'var(--green)' }
+            }
+          >
+            {startupNotice.failed_reason ? '!' : '✓'}
+          </div>
+          <div className="text-xs min-w-0 flex-1">
+            <div className="font-semibold c-1">
+              {startupNotice.failed_reason
+                ? 'Güncelleme kurulamadı'
+                : `v${startupNotice.just_installed_version} kuruldu`}
+            </div>
+            <div className="c-3 truncate">
+              {startupNotice.failed_reason || 'Veritabanınız ve ayarlarınız korundu'}
+            </div>
+          </div>
+          {!startupNotice.failed_reason && (
+            <button
+              onClick={() => {
+                api.openExternalUrl(startupNotice.release_url).catch(() => {});
+                setStartupNotice(null);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+              style={{ background: 'var(--blue-bg)', color: 'var(--blue)' }}
+            >
+              <span>Yenilikler</span>
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            onClick={() => setStartupNotice(null)}
+            className="p-1 rounded-lg c-3 hover:c-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {toastMsg && (

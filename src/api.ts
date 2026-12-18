@@ -15,6 +15,8 @@ import type {
   ImportResult,
   PersonDetailResponse,
   PersonGroup,
+  StartupUpdateStatus,
+  UpdateInfo,
 } from './types';
 
 export const api = {
@@ -69,6 +71,12 @@ export const api = {
   exportReport: (req: ExportRequest) => invoke<string>('cmd_export_report', { req }),
   backupDatabase: (destPath: string) => invoke<string>('cmd_backup_database', { destPath }),
   restoreDatabase: (srcPath: string) => invoke<void>('cmd_restore_database', { srcPath }),
+
+  checkUpdate: () => invoke<UpdateInfo>('cmd_check_update'),
+  downloadAndInstallUpdate: (info: UpdateInfo) =>
+    invoke<void>('cmd_download_and_install_update', { info }),
+  takeUpdateStatus: () => invoke<StartupUpdateStatus>('cmd_take_update_status'),
+  openExternalUrl: (url: string) => invoke<void>('cmd_open_external_url', { url }),
 
   pickXmlFiles: async (): Promise<string[]> => {
     const res = await open({

@@ -72,6 +72,35 @@ export interface AppSettings {
   visible_summary_cards: string[];
   dashboard_widgets: DashboardWidget[];
   report_columns: ReportColumnsConfig;
+  auto_check_updates: boolean;
+  search_droplets: string[];
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  release_notes: string;
+  asset_url: string;
+  asset_name: string;
+  asset_size: number;
+  sha256_url: string | null;
+  can_self_update: boolean;
+}
+
+export interface UpdateProgress {
+  stage: 'downloading' | 'verifying' | 'installing';
+  percent: number;
+  downloaded_mb: number;
+  total_mb: number;
+}
+
+export interface StartupUpdateStatus {
+  current_version: string;
+  just_installed_version: string | null;
+  release_url: string;
+  failed_reason: string | null;
 }
 
 export interface ImportResult {

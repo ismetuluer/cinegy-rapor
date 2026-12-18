@@ -35,6 +35,10 @@ fn default_summary_cards() -> Vec<String> {
     ]
 }
 
+fn default_search_droplets() -> Vec<String> {
+    vec!["Kişiler".into(), "Programlar".into(), "Konuklar".into()]
+}
+
 fn default_widgets() -> Vec<DashboardWidget> {
     vec![
         DashboardWidget {
@@ -231,6 +235,7 @@ fn seed_defaults(conn: &Connection) -> SqlResult<()> {
     let cards_json = serde_json::to_string(&default_summary_cards()).unwrap();
     let widgets_json = serde_json::to_string(&default_widgets()).unwrap();
     let cols_json = serde_json::to_string(&ReportColumnsConfig::default()).unwrap();
+    let droplets_json = serde_json::to_string(&default_search_droplets()).unwrap();
 
     let settings = [
         ("hide_field_feeds", "true"),
@@ -239,9 +244,11 @@ fn seed_defaults(conn: &Connection) -> SqlResult<()> {
         ("session_gap_minutes", "210"),
         ("default_year", "2026"),
         ("theme", "light"),
+        ("auto_check_updates", "true"),
         ("visible_summary_cards", cards_json.as_str()),
         ("dashboard_widgets", widgets_json.as_str()),
         ("report_columns", cols_json.as_str()),
+        ("search_droplets", droplets_json.as_str()),
     ];
     for (k, v) in settings {
         conn.execute(
@@ -278,6 +285,11 @@ pub fn get_settings(conn: &Connection, db_path: &Path) -> SqlResult<AppSettings>
         .and_then(|s| serde_json::from_str::<ReportColumnsConfig>(s).ok())
         .unwrap_or_default();
 
+    let search_droplets = map
+        .get("search_droplets")
+        .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+        .unwrap_or_else(default_search_droplets);
+
     Ok(AppSettings {
         hide_field_feeds: map.get("hide_field_feeds").map(|v| v == "true").unwrap_or(true),
         include_detail_sheet: map.get("include_detail_sheet").map(|v| v == "true").unwrap_or(true),
@@ -295,6 +307,11 @@ pub fn get_settings(conn: &Connection, db_path: &Path) -> SqlResult<AppSettings>
         visible_summary_cards,
         dashboard_widgets,
         report_columns,
+        auto_check_updates: map
+            .get("auto_check_updates")
+            .map(|v| v == "true")
+            .unwrap_or(true),
+        search_droplets,
     })
 }
 
