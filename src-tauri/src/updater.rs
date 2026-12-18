@@ -112,6 +112,34 @@ fn http_client() -> Result<Client, String> {
         .map_err(|e| format!("Ağ istemcisi başlatılamadı: {}", e))
 }
 
+fn is_msi_install() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    if let Ok(entries) = fs::read_dir(parent) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("uninstall") && name.ends_with(".lnk") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_nsis_install() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    parent.join("uninstall.exe").exists()
+}
+
 pub fn check_for_update() -> Result<UpdateInfo, String> {
     let url = format!(
         "https://api.github.com/repos/{}/{}/releases/latest",
@@ -135,16 +163,34 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
     let latest_version = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
     let has_update = is_newer(&latest_version, CURRENT_VERSION);
 
-    // Prefer Portable single-file EXE for seamless in-place atomic self-update; fallback to Setup EXE
-    let primary_asset = rel
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("CinegyRapor-Portable.exe"))
-        .or_else(|| {
-            rel.assets
-                .iter()
-                .find(|a| a.name.to_lowercase().ends_with("-setup.exe"))
-        });
+    let writable = can_replace_current_exe();
+    let find_portable = || {
+        rel.assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("CinegyRapor-Portable.exe"))
+    };
+    let find_msi = || {
+        rel.assets
+            .iter()
+            .find(|a| a.name.to_lowercase().ends_with(".msi"))
+    };
+    let find_setup = || {
+        rel.assets
+            .iter()
+            .find(|a| a.name.to_lowercase().ends_with("-setup.exe"))
+    };
+
+    // Match the exact install type so Program Files MSI/NSIS AND Portable all auto-update in-app!
+    let primary_asset = if writable && !is_msi_install() && !is_nsis_install() {
+        find_portable().or_else(find_setup).or_else(find_msi)
+    } else if is_msi_install() {
+        find_msi().or_else(find_setup).or_else(find_portable)
+    } else if is_nsis_install() {
+        find_setup().or_else(find_msi).or_else(find_portable)
+    } else {
+        // Non-writable folder (e.g. Program Files): prefer MSI/Setup installer which elevates cleanly
+        find_msi().or_else(find_setup).or_else(find_portable)
+    };
 
     let sha_asset = rel.assets.iter().find(|a| {
         let low = a.name.to_lowercase();
@@ -156,7 +202,8 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         None => (String::new(), String::new(), 0),
     };
 
-    let can_self_update = can_replace_current_exe() && !asset_url.is_empty();
+    // Always allow in-app auto-update whenever a downloadable Windows package exists!
+    let can_self_update = !asset_url.is_empty();
 
     Ok(UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
@@ -225,16 +272,20 @@ pub fn download_and_install(
     let failure_file = state_dir.join("hata.txt");
     let _ = fs::remove_file(&failure_file);
 
-    let is_installer_setup = info.asset_name.to_lowercase().ends_with("-setup.exe");
+    let asset_low = info.asset_name.to_lowercase();
+    let is_msi_pkg = asset_low.ends_with(".msi");
+    let is_installer_setup = asset_low.ends_with("-setup.exe");
+    let writable_exe_dir = can_replace_current_exe();
 
     // Stage download next to running exe if portable & writable (same volume = atomic rename), else state_dir
-    let stage_dir = if !is_installer_setup && can_replace_current_exe() {
+    let stage_dir = if !is_msi_pkg && !is_installer_setup && writable_exe_dir {
         current_exe.parent().unwrap_or(&state_dir).to_path_buf()
     } else {
         state_dir.clone()
     };
 
-    let staged_exe = stage_dir.join(format!(".cinegy_new_{}.exe", info.latest_version));
+    let stage_ext = if is_msi_pkg { "msi" } else { "exe" };
+    let staged_exe = stage_dir.join(format!("cinegy_update_{}.{}", info.latest_version, stage_ext));
     let _ = fs::remove_file(&staged_exe);
 
     let client = http_client()?;
@@ -316,17 +367,6 @@ pub fn download_and_install(
 
     mark_pending_version(&info.latest_version);
 
-    if is_installer_setup {
-        // Silent NSIS installer launch
-        Command::new(&staged_exe)
-            .arg("/S")
-            .spawn()
-            .map_err(|e| format!("Kurulum başlatılamadı: {}", e))?;
-        app.exit(0);
-        return Ok(());
-    }
-
-    // Portable atomic self-update PowerShell helper (wait PID -> backup -> move -> relaunch -> rollback on error)
     let pid = std::process::id();
     let script_path = state_dir.join("guncelle.ps1");
     let target_str = current_exe.to_string_lossy().replace('\'', "''");
@@ -334,8 +374,72 @@ pub fn download_and_install(
     let backup_str = format!("{}.bak", target_str);
     let fail_str = failure_file.to_string_lossy().replace('\'', "''");
 
-    let ps_script = format!(
-        r#"
+    let ps_script = if is_msi_pkg {
+        // Unattended MSI upgrade (waits for PID -> elevated msiexec /qb-! -> relaunches app un-elevated)
+        format!(
+            r#"
+$ErrorActionPreference = 'Stop'
+$targetPid = {pid}
+$targetExe = '{target_str}'
+$stagedMsi = '{staged_str}'
+$failFile  = '{fail_str}'
+
+for ($i = 0; $i -lt 120; $i++) {{
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+
+try {{
+    $msiArgs = "/i `"$stagedMsi`" /qb-! /norestart"
+    $proc = Start-Process -FilePath "msiexec.exe" -ArgumentList $msiArgs -Verb RunAs -Wait -PassThru
+    if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {{
+        throw "MSI kurulumu hata kodu ile sonlandı ($($proc.ExitCode))."
+    }}
+    Remove-Item -LiteralPath $stagedMsi -Force -ErrorAction SilentlyContinue
+    if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
+}} catch {{
+    $msg = $_.Exception.Message
+    Set-Content -Path $failFile -Value $msg -Encoding UTF8
+    Remove-Item -LiteralPath $stagedMsi -Force -ErrorAction SilentlyContinue
+    if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
+}}
+"#
+        )
+    } else if is_installer_setup {
+        // Silent NSIS setup upgrade (waits for PID -> runs setup /S -> relaunches app un-elevated)
+        let run_as = if writable_exe_dir { "" } else { " -Verb RunAs" };
+        format!(
+            r#"
+$ErrorActionPreference = 'Stop'
+$targetPid   = {pid}
+$targetExe   = '{target_str}'
+$stagedSetup = '{staged_str}'
+$failFile    = '{fail_str}'
+
+for ($i = 0; $i -lt 120; $i++) {{
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+
+try {{
+    $proc = Start-Process -FilePath $stagedSetup -ArgumentList '/S'{run_as} -Wait -PassThru
+    if ($proc.ExitCode -ne 0) {{
+        throw "Kurulum hata kodu ile sonlandı ($($proc.ExitCode))."
+    }}
+    Remove-Item -LiteralPath $stagedSetup -Force -ErrorAction SilentlyContinue
+    if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
+}} catch {{
+    $msg = $_.Exception.Message
+    Set-Content -Path $failFile -Value $msg -Encoding UTF8
+    Remove-Item -LiteralPath $stagedSetup -Force -ErrorAction SilentlyContinue
+    if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
+}}
+"#
+        )
+    } else {
+        // Portable atomic self-update PowerShell helper (wait PID -> backup -> move -> relaunch -> rollback on error)
+        format!(
+            r#"
 $ErrorActionPreference = 'Stop'
 $targetPid = {pid}
 $targetExe = '{target_str}'
@@ -378,7 +482,8 @@ try {{
     if (Test-Path $targetExe) {{ Start-Process -FilePath $targetExe }}
 }}
 "#
-    );
+        )
+    };
 
     fs::write(&script_path, ps_script).map_err(|e| format!("Güncelleme betiği yazılamadı: {}", e))?;
 

@@ -2921,7 +2921,7 @@ export default function App() {
                     <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium c-1">
-                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.2.0'}
+                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.2.1'}
                         </div>
                         <div className="text-xs c-3">
                           {updateInfo?.has_update

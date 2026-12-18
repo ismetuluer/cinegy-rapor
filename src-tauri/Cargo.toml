@@ -1,6 +1,6 @@
 [package]
 name = "cinegy-rapor"
-version = "2.2.0"
+version = "2.2.1"
 description = "Cinegy Desktop XML Yayın Analiz ve Raporlama Uygulaması"
 authors = ["Cinegy Rapor"]
 edition = "2021"
