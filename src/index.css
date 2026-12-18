@@ -1,0 +1,132 @@
+@import "glisse/styles.css";
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.mode-light {
+  color-scheme: light;
+  --canvas: #f5f5f7;
+  --surface: #ffffff;
+  --subtle: #efeff2;
+  --hair: rgba(0, 0, 0, 0.08);
+  --ink-1: #1d1d1f;
+  --ink-2: #515154;
+  --ink-3: #86868b;
+  --blue: #0071e3;
+  --blue-bg: rgba(0, 113, 227, 0.10);
+  --red: #e03131;
+  --red-bg: rgba(224, 49, 49, 0.10);
+  --green: #16a34a;
+  --green-bg: rgba(22, 163, 74, 0.10);
+  --amber: #d97706;
+  --amber-bg: rgba(217, 119, 6, 0.11);
+  --indigo: #4f46e5;
+  --indigo-bg: rgba(79, 70, 229, 0.10);
+  --teal: #0d9488;
+  --teal-bg: rgba(13, 148, 136, 0.10);
+  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
+}
+
+.mode-dark {
+  color-scheme: dark;
+  --canvas: #111113;
+  --surface: #1c1c1e;
+  --subtle: #26262a;
+  --hair: rgba(255, 255, 255, 0.09);
+  --ink-1: #f5f5f7;
+  --ink-2: #a1a1a6;
+  --ink-3: #787880;
+  --blue: #2997ff;
+  --blue-bg: rgba(41, 151, 255, 0.15);
+  --red: #ff5c5c;
+  --red-bg: rgba(255, 92, 92, 0.15);
+  --green: #34d399;
+  --green-bg: rgba(52, 211, 153, 0.14);
+  --amber: #fbbf24;
+  --amber-bg: rgba(251, 191, 36, 0.14);
+  --indigo: #818cf8;
+  --indigo-bg: rgba(129, 140, 248, 0.15);
+  --teal: #2dd4bf;
+  --teal-bg: rgba(45, 212, 191, 0.14);
+  --card-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
+}
+
+.app-canvas {
+  background: var(--canvas);
+  color: var(--ink-1);
+  min-height: 100vh;
+}
+
+.app-card {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  box-shadow: var(--card-shadow);
+}
+
+.app-subtle {
+  background: var(--subtle);
+  border: 1px solid var(--hair);
+}
+
+.b-hair {
+  border-color: var(--hair);
+}
+
+.c-1 { color: var(--ink-1); }
+.c-2 { color: var(--ink-2); }
+.c-3 { color: var(--ink-3); }
+
+/* Friendly Turkish Tooltips */
+[data-tip] {
+  position: relative;
+}
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #1d1d1f;
+  color: #f5f5f7;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  padding: 7px 11px;
+  border-radius: 10px;
+  width: max-content;
+  max-width: 240px;
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+  z-index: 80;
+}
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.scroll-clean::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scroll-clean::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 136, 0.3);
+  border-radius: 3px;
+}

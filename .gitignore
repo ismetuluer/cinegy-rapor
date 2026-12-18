@@ -1,0 +1,19 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+dist-portable/
+dagitim/
+src-tauri/target/
+
+# Private Broadcast XMLs & Local Databases (never push private data)
+*.xml
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

@@ -1,0 +1,100 @@
+import { invoke } from '@tauri-apps/api/core';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import type {
+  AppSettings,
+  ArchivePack,
+  CameraEntry,
+  ChannelConfig,
+  ClipRecord,
+  DashboardQuery,
+  DashboardResponse,
+  DatabaseQuery,
+  ExportRequest,
+  ImportResult,
+  PersonDetailResponse,
+  PersonGroup,
+} from './types';
+
+export const api = {
+  getSettings: () => invoke<AppSettings>('cmd_get_settings'),
+  updateSetting: (key: string, value: string) => invoke<void>('cmd_update_setting', { key, value }),
+
+  importXmls: (paths: string[], archiveName?: string) =>
+    invoke<ImportResult>('cmd_import_xmls', { paths, archiveName: archiveName ?? null }),
+
+  queryDashboard: (query: DashboardQuery) =>
+    invoke<DashboardResponse>('cmd_query_dashboard', { query }),
+
+  queryPersonDetail: (personName: string, query: DashboardQuery) =>
+    invoke<PersonDetailResponse>('cmd_query_person_detail', { personName, query }),
+
+  queryDatabase: (query: DatabaseQuery) =>
+    invoke<ClipRecord[]>('cmd_query_database', { query }),
+
+  listChannels: () => invoke<ChannelConfig[]>('cmd_list_channels'),
+  addChannel: (name: string, pattern: string, descText: string) =>
+    invoke<ChannelConfig>('cmd_add_channel', { name, pattern, descText }),
+  toggleChannel: (id: number) => invoke<void>('cmd_toggle_channel', { id }),
+  deleteChannel: (id: number) => invoke<void>('cmd_delete_channel', { id }),
+
+  listCameras: () => invoke<CameraEntry[]>('cmd_list_cameras'),
+  addCamera: (code: string, label: string) => invoke<CameraEntry>('cmd_add_camera', { code, label }),
+  updateCamera: (code: string, label: string, excluded: boolean) =>
+    invoke<void>('cmd_update_camera', { code, label, excluded }),
+  deleteCamera: (code: string) => invoke<void>('cmd_delete_camera', { code }),
+
+  listGroups: () => invoke<PersonGroup[]>('cmd_list_groups'),
+  createGroup: (name: string, color: string) => invoke<PersonGroup>('cmd_create_group', { name, color }),
+  deleteGroup: (id: number) => invoke<void>('cmd_delete_group', { id }),
+  toggleGroupMember: (groupId: number, personName: string) =>
+    invoke<boolean>('cmd_toggle_group_member', { groupId, personName }),
+  listKnownPeople: () => invoke<[string, string, number][]>('cmd_list_known_people'),
+
+  listArchives: () => invoke<ArchivePack[]>('cmd_list_archives'),
+  toggleArchive: (id: number) => invoke<void>('cmd_toggle_archive', { id }),
+  deleteArchive: (id: number) => invoke<void>('cmd_delete_archive', { id }),
+
+  exportExcel: (req: ExportRequest) => invoke<string>('cmd_export_excel', { req }),
+  backupDatabase: (destPath: string) => invoke<string>('cmd_backup_database', { destPath }),
+  restoreDatabase: (srcPath: string) => invoke<void>('cmd_restore_database', { srcPath }),
+
+  pickXmlFiles: async (): Promise<string[]> => {
+    const res = await open({
+      multiple: true,
+      filters: [{ name: 'Cinegy XML', extensions: ['xml'] }],
+    });
+    if (!res) return [];
+    return Array.isArray(res) ? res : [res];
+  },
+
+  pickXmlFolder: async (): Promise<string[]> => {
+    const res = await open({ directory: true, multiple: false });
+    if (!res) return [];
+    return Array.isArray(res) ? res : [res];
+  },
+
+  pickExcelSavePath: async (defaultName: string): Promise<string | null> => {
+    const res = await save({
+      defaultPath: defaultName,
+      filters: [{ name: 'Excel Çalışma Kitabı', extensions: ['xlsx'] }],
+    });
+    return res ?? null;
+  },
+
+  pickBackupSavePath: async (): Promise<string | null> => {
+    const res = await save({
+      defaultPath: 'cinegy_rapor_yedek.db',
+      filters: [{ name: 'Veritabanı Yedeği', extensions: ['db'] }],
+    });
+    return res ?? null;
+  },
+
+  pickBackupOpenPath: async (): Promise<string | null> => {
+    const res = await open({
+      multiple: false,
+      filters: [{ name: 'Veritabanı Yedeği', extensions: ['db'] }],
+    });
+    if (!res) return null;
+    return Array.isArray(res) ? res[0] : res;
+  },
+};

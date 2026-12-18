@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Arial, sans-serif;">
+  <defs>
+    <filter id="sh" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0071e3" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#0071e3" stop-opacity="0.01"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="720" rx="20" fill="#f5f5f7"/>
+  <circle cx="28" cy="24" r="5.5" fill="#ff5f57"/>
+  <circle cx="46" cy="24" r="5.5" fill="#febc2e"/>
+  <circle cx="64" cy="24" r="5.5" fill="#28c840"/>
+  <text x="600" y="28" text-anchor="middle" fill="#86868b" font-size="12" font-weight="500">Cinegy Raporlayıcı — Ayarlar ve Kamera Kodları</text>
+  
+    <rect x="36" y="54" width="42" height="42" rx="12" fill="rgba(224,49,49,0.14)"/>
+    <circle cx="57" cy="75" r="8" fill="none" stroke="#e03131" stroke-width="2"/>
+    <circle cx="57" cy="75" r="3" fill="#e03131"/>
+    <text x="90" y="72" fill="#1d1d1f" font-size="15" font-weight="600">Cinegy Raporlayıcı</text>
+    <text x="90" y="89" fill="#86868b" font-size="11">5.760 kayıt · 4 özel grup</text>
+    <rect x="336" y="52" width="488" height="46" rx="16" fill="#ffffff" stroke="#e2e2e7" filter="url(#sh)"/>
+    <circle cx="362" cy="75" r="5" fill="#0071e3"/><text x="374" y="79" fill="#515154" font-size="12.5" font-weight="400">Özet</text><circle cx="462" cy="75" r="5" fill="#4f46e5"/><text x="474" y="79" fill="#515154" font-size="12.5" font-weight="400">Kişi Grupları</text><circle cx="592" cy="75" r="5" fill="#0d9488"/><text x="604" y="79" fill="#515154" font-size="12.5" font-weight="400">Veritabanı</text><rect x="704" y="58" width="122" height="34" rx="11" fill="#ffffff" stroke="#e2e2e7"/><circle cx="722" cy="75" r="5" fill="#d97706"/><text x="734" y="79" fill="#1d1d1f" font-size="12.5" font-weight="600">Ayarlar</text>
+    <rect x="948" y="56" width="96" height="38" rx="12" fill="#ffffff" stroke="#e2e2e7"/>
+    <text x="996" y="79" text-anchor="middle" fill="#1d1d1f" font-size="12" font-weight="500">XML Ekle</text>
+    <rect x="1054" y="56" width="110" height="38" rx="12" fill="#0071e3"/>
+    <text x="1109" y="79" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">Excel İndir</text>
+  <rect x="36" y="132" width="336" height="256" rx="22" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <rect x="48" y="148" width="312" height="46" rx="13" fill="none"/><rect x="62" y="156" width="30" height="30" rx="8" fill="#e03131" fill-opacity="0.14"/><circle cx="77" cy="171" r="5" fill="#e03131"/><text x="104" y="176" fill="#1d1d1f" font-size="13" font-weight="500">Yayın Kanalları</text><rect x="48" y="202" width="312" height="46" rx="13" fill="#efeff2"/><rect x="62" y="210" width="30" height="30" rx="8" fill="#0d9488" fill-opacity="0.14"/><circle cx="77" cy="225" r="5" fill="#0d9488"/><text x="104" y="230" fill="#1d1d1f" font-size="13" font-weight="600">Kamera Kodları (Otomatik)</text><rect x="48" y="256" width="312" height="46" rx="13" fill="none"/><rect x="62" y="264" width="30" height="30" rx="8" fill="#16a34a" fill-opacity="0.14"/><circle cx="77" cy="279" r="5" fill="#16a34a"/><text x="104" y="284" fill="#1d1d1f" font-size="13" font-weight="500">Excel ve Raporlama</text><rect x="48" y="310" width="312" height="46" rx="13" fill="none"/><rect x="62" y="318" width="30" height="30" rx="8" fill="#4f46e5" fill-opacity="0.14"/><circle cx="77" cy="333" r="5" fill="#4f46e5"/><text x="104" y="338" fill="#1d1d1f" font-size="13" font-weight="500">Kurulum ve Yedekleme</text>
+  <text x="400" y="158" fill="#1d1d1f" font-size="20" font-weight="600">3G / 4G / 5G Kamera Kodları</text>
+  <text x="400" y="180" fill="#515154" font-size="12.5">XML dosyalarındaki kamera numaraları otomatik algılanır, tekrar eklenmez ve her satır silinebilir</text>
+  <rect x="400" y="198" width="764" height="70" rx="20" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <text x="424" y="228" fill="#1d1d1f" font-size="13.5" font-weight="500">Ham 3G / 4G / 5G saha kayıtlarını yayın raporundan hariç tut</text>
+  <text x="424" y="248" fill="#86868b" font-size="11.5">Açıkken sadece ana yayın kayıtları sayılır, aşağıdan tekil kamera dahil edebilirsiniz</text>
+  <rect x="1096" y="220" width="42" height="24" rx="12" fill="#16a34a"/>
+  <circle cx="1123" cy="232" r="10" fill="#ffffff"/>
+  <rect x="400" y="284" width="764" height="396" rx="22" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <text x="424" y="318" fill="#1d1d1f" font-size="14" font-weight="600">Algılanan ve Kayıtlı Kameralar (48)</text>
+  <rect x="946" y="296" width="194" height="32" rx="10" fill="#efeff2"/>
+  <text x="964" y="316" fill="#86868b" font-size="11.5">Kod veya bölge ara...</text>
+  <rect x="400" y="342" width="764" height="36" fill="#efeff2"/>
+  <text x="434" y="364" fill="#86868b" font-size="11.5" font-weight="600">Kod</text>
+  <text x="556" y="364" fill="#86868b" font-size="11.5" font-weight="600">Bölge / Etiket</text>
+  <text x="890" y="364" text-anchor="end" fill="#86868b" font-size="11.5" font-weight="600">Kayıt</text>
+  <text x="984" y="364" text-anchor="middle" fill="#86868b" font-size="11.5" font-weight="600">Durum</text>
+  <text x="1116" y="364" text-anchor="end" fill="#86868b" font-size="11.5" font-weight="600">İşlem</text>
+  <line x1="420" y1="382" x2="1140" y2="382" stroke="#efeff2"/>
+    <text x="434" y="408" fill="#1d1d1f" font-size="12.5" font-weight="600">4G-34</text>
+    <text x="556" y="408" fill="#515154" font-size="12.5">Konya Saha Ünitesi</text>
+    <text x="890" y="408" text-anchor="end" fill="#86868b" font-size="12.5">231</text>
+    <rect x="952" y="392" width="64" height="24" rx="7" fill="#efeff2"/>
+    <text x="984" y="408" text-anchor="middle" fill="#515154" font-size="11.5" font-weight="600">Hariç</text>
+    <text x="1116" y="408" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text><line x1="420" y1="428" x2="1140" y2="428" stroke="#efeff2"/>
+    <text x="434" y="454" fill="#1d1d1f" font-size="12.5" font-weight="600">4G-27</text>
+    <text x="556" y="454" fill="#515154" font-size="12.5">Gaziantep Bölge</text>
+    <text x="890" y="454" text-anchor="end" fill="#86868b" font-size="12.5">160</text>
+    <rect x="952" y="438" width="64" height="24" rx="7" fill="#efeff2"/>
+    <text x="984" y="454" text-anchor="middle" fill="#515154" font-size="11.5" font-weight="600">Hariç</text>
+    <text x="1116" y="454" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text><line x1="420" y1="474" x2="1140" y2="474" stroke="#efeff2"/>
+    <text x="434" y="500" fill="#1d1d1f" font-size="12.5" font-weight="600">4G-62</text>
+    <text x="556" y="500" fill="#515154" font-size="12.5">Adana Saha Ünitesi</text>
+    <text x="890" y="500" text-anchor="end" fill="#86868b" font-size="12.5">148</text>
+    <rect x="952" y="484" width="64" height="24" rx="7" fill="#efeff2"/>
+    <text x="984" y="500" text-anchor="middle" fill="#515154" font-size="11.5" font-weight="600">Hariç</text>
+    <text x="1116" y="500" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text><line x1="420" y1="520" x2="1140" y2="520" stroke="#efeff2"/>
+    <text x="434" y="546" fill="#1d1d1f" font-size="12.5" font-weight="600">4G-68</text>
+    <text x="556" y="546" fill="#515154" font-size="12.5">Antalya / Denizli</text>
+    <text x="890" y="546" text-anchor="end" fill="#86868b" font-size="12.5">143</text>
+    <rect x="952" y="530" width="64" height="24" rx="7" fill="#efeff2"/>
+    <text x="984" y="546" text-anchor="middle" fill="#515154" font-size="11.5" font-weight="600">Hariç</text>
+    <text x="1116" y="546" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text><line x1="420" y1="566" x2="1140" y2="566" stroke="#efeff2"/>
+    <text x="434" y="592" fill="#1d1d1f" font-size="12.5" font-weight="600">5G-12</text>
+    <text x="556" y="592" fill="#515154" font-size="12.5">Ankara Mobil 5G</text>
+    <text x="890" y="592" text-anchor="end" fill="#86868b" font-size="12.5">94</text>
+    <rect x="952" y="576" width="64" height="24" rx="7" fill="rgba(22,163,74,0.12)"/>
+    <text x="984" y="592" text-anchor="middle" fill="#16a34a" font-size="11.5" font-weight="600">Dahil</text>
+    <text x="1116" y="592" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text><line x1="420" y1="612" x2="1140" y2="612" stroke="#efeff2"/>
+    <text x="434" y="638" fill="#1d1d1f" font-size="12.5" font-weight="600">5G-18</text>
+    <text x="556" y="638" fill="#515154" font-size="12.5">İstanbul Mobil 5G</text>
+    <text x="890" y="638" text-anchor="end" fill="#86868b" font-size="12.5">76</text>
+    <rect x="952" y="622" width="64" height="24" rx="7" fill="rgba(22,163,74,0.12)"/>
+    <text x="984" y="638" text-anchor="middle" fill="#16a34a" font-size="11.5" font-weight="600">Dahil</text>
+    <text x="1116" y="638" text-anchor="end" fill="#86868b" font-size="11.5">Sil</text>
+</svg>

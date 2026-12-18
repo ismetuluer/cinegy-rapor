@@ -1,0 +1,136 @@
+export interface ChannelConfig {
+  id: number;
+  name: string;
+  pattern: string;
+  desc_text: string;
+  active: boolean;
+  color: string;
+}
+
+export interface CameraEntry {
+  code: string;
+  label: string;
+  clip_count: number;
+  auto_detected: boolean;
+  excluded: boolean;
+}
+
+export interface PersonGroup {
+  id: number;
+  name: string;
+  color: string;
+  members: string[];
+}
+
+export interface ArchivePack {
+  id: number;
+  name: string;
+  file_count: number;
+  clip_count: number;
+  imported_at: string;
+  active: boolean;
+}
+
+export interface AppSettings {
+  hide_field_feeds: boolean;
+  include_detail_sheet: boolean;
+  default_year: string;
+  theme: string;
+  db_path: string;
+}
+
+export interface ImportResult {
+  archive_id: number;
+  archive_name: string;
+  files_processed: number;
+  clips_added: number;
+  clips_skipped_duplicate: number;
+  appearances_added: number;
+  cameras_detected: number;
+}
+
+export interface CategoryCount {
+  id: string;
+  label: string;
+  count: number;
+}
+
+export interface PersonSummary {
+  name: string;
+  role: string;
+  top_location: string;
+  counts: number[];
+  total: number;
+  groups: string[];
+}
+
+export interface ProgramSummary {
+  presenter: string;
+  program_name: string;
+  broadcasts: number;
+  live_count: number;
+  guest_count: number;
+  total_minutes: number;
+  avg_minutes: number;
+}
+
+export interface DashboardQuery {
+  category: string;
+  channels: string[];
+  year: string;
+  group_id: number | null;
+  search: string;
+  hide_field_feeds: boolean;
+}
+
+export interface DashboardResponse {
+  category_counts: CategoryCount[];
+  monthly_totals: number[];
+  grand_total: number;
+  people: PersonSummary[];
+  programs: ProgramSummary[];
+  available_years: string[];
+  total_clips_in_db: number;
+  active_archives: number;
+}
+
+export interface ClipRecord {
+  id: number;
+  date_str: string;
+  start_time: string;
+  duration_min: number;
+  channel: string;
+  turu: string;
+  presenter: string;
+  program_name: string;
+  person_name: string;
+  role: string;
+  location: string;
+  snippet: string;
+  camera_code: string;
+  clip_name: string;
+}
+
+export interface PersonDetailResponse {
+  name: string;
+  role: string;
+  top_location: string;
+  counts: number[];
+  total: number;
+  clips: ClipRecord[];
+}
+
+export interface DatabaseQuery {
+  search: string;
+  channel: string;
+  year: string;
+  limit: number;
+}
+
+export interface ExportRequest {
+  output_path: string;
+  query: DashboardQuery;
+  person_filter: string | null;
+  include_detail: boolean;
+  include_programs: boolean;
+}

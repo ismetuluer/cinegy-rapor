@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Arial, sans-serif;">
+  <defs>
+    <filter id="sh" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0071e3" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#0071e3" stop-opacity="0.01"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="720" rx="20" fill="#f5f5f7"/>
+  <circle cx="28" cy="24" r="5.5" fill="#ff5f57"/>
+  <circle cx="46" cy="24" r="5.5" fill="#febc2e"/>
+  <circle cx="64" cy="24" r="5.5" fill="#28c840"/>
+  <text x="600" y="28" text-anchor="middle" fill="#86868b" font-size="12" font-weight="500">Cinegy Raporlayıcı — Özel Kişi Grupları</text>
+  
+    <rect x="36" y="54" width="42" height="42" rx="12" fill="rgba(224,49,49,0.14)"/>
+    <circle cx="57" cy="75" r="8" fill="none" stroke="#e03131" stroke-width="2"/>
+    <circle cx="57" cy="75" r="3" fill="#e03131"/>
+    <text x="90" y="72" fill="#1d1d1f" font-size="15" font-weight="600">Cinegy Raporlayıcı</text>
+    <text x="90" y="89" fill="#86868b" font-size="11">5.760 kayıt · 4 özel grup</text>
+    <rect x="336" y="52" width="488" height="46" rx="16" fill="#ffffff" stroke="#e2e2e7" filter="url(#sh)"/>
+    <circle cx="362" cy="75" r="5" fill="#0071e3"/><text x="374" y="79" fill="#515154" font-size="12.5" font-weight="400">Özet</text><rect x="444" y="58" width="122" height="34" rx="11" fill="#ffffff" stroke="#e2e2e7"/><circle cx="462" cy="75" r="5" fill="#4f46e5"/><text x="474" y="79" fill="#1d1d1f" font-size="12.5" font-weight="600">Kişi Grupları</text><circle cx="592" cy="75" r="5" fill="#0d9488"/><text x="604" y="79" fill="#515154" font-size="12.5" font-weight="400">Veritabanı</text><circle cx="722" cy="75" r="5" fill="#d97706"/><text x="734" y="79" fill="#515154" font-size="12.5" font-weight="400">Ayarlar</text>
+    <rect x="948" y="56" width="96" height="38" rx="12" fill="#ffffff" stroke="#e2e2e7"/>
+    <text x="996" y="79" text-anchor="middle" fill="#1d1d1f" font-size="12" font-weight="500">XML Ekle</text>
+    <rect x="1054" y="56" width="110" height="38" rx="12" fill="#0071e3"/>
+    <text x="1109" y="79" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">Excel İndir</text>
+  <text x="36" y="144" fill="#1d1d1f" font-size="22" font-weight="600">Özel Kişi Grupları</text>
+  <text x="36" y="166" fill="#515154" font-size="13">Simultane, İstanbul, Yurt veya dilediğiniz başka bir adla grup oluşturun ve grup bazlı rapor alın</text>
+  <rect x="36" y="192" width="360" height="104" rx="22" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <text x="56" y="222" fill="#515154" font-size="12" font-weight="600">Yeni Grup Oluştur</text>
+  <rect x="56" y="236" width="244" height="38" rx="11" fill="#efeff2"/>
+  <text x="72" y="260" fill="#86868b" font-size="12.5">Örneğin: Gece Ekibi</text>
+  <rect x="310" y="236" width="68" height="38" rx="11" fill="#0071e3"/>
+  <text x="344" y="260" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">Ekle</text>
+  <rect x="36" y="312" width="360" height="368" rx="22" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <rect x="48" y="326" width="336" height="54" rx="14" fill="#efeff2"/>
+    <rect x="62" y="337" width="32" height="32" rx="9" fill="#4f46e5" fill-opacity="0.14"/>
+    <circle cx="78" cy="353" r="5" fill="#4f46e5"/>
+    <text x="106" y="350" fill="#1d1d1f" font-size="13.5" font-weight="600">Simultane</text>
+    <text x="106" y="368" fill="#86868b" font-size="11">2 kişi</text><rect x="48" y="390" width="336" height="54" rx="14" fill="none"/>
+    <rect x="62" y="401" width="32" height="32" rx="9" fill="#0071e3" fill-opacity="0.14"/>
+    <circle cx="78" cy="417" r="5" fill="#0071e3"/>
+    <text x="106" y="414" fill="#1d1d1f" font-size="13.5" font-weight="500">Yurt Muhabirleri</text>
+    <text x="106" y="432" fill="#86868b" font-size="11">17 kişi</text><rect x="48" y="454" width="336" height="54" rx="14" fill="none"/>
+    <rect x="62" y="465" width="32" height="32" rx="9" fill="#e03131" fill-opacity="0.14"/>
+    <circle cx="78" cy="481" r="5" fill="#e03131"/>
+    <text x="106" y="478" fill="#1d1d1f" font-size="13.5" font-weight="500">Dış Haberler</text>
+    <text x="106" y="496" fill="#86868b" font-size="11">13 kişi</text><rect x="48" y="518" width="336" height="54" rx="14" fill="none"/>
+    <rect x="62" y="529" width="32" height="32" rx="9" fill="#0d9488" fill-opacity="0.14"/>
+    <circle cx="78" cy="545" r="5" fill="#0d9488"/>
+    <text x="106" y="542" fill="#1d1d1f" font-size="13.5" font-weight="500">İstanbul Ekibi</text>
+    <text x="106" y="560" fill="#86868b" font-size="11">8 kişi</text>
+  <rect x="420" y="192" width="744" height="488" rx="24" fill="#ffffff" stroke="#e5e5ea" filter="url(#sh)"/>
+  <text x="452" y="232" fill="#1d1d1f" font-size="16" font-weight="600">Simultane Grubu Üyeleri</text>
+  <text x="452" y="252" fill="#86868b" font-size="12">Bu gruba dahil olacak kişileri açın ve tek tıkla grup raporuna geçin</text>
+  <rect x="966" y="212" width="168" height="36" rx="12" fill="#0071e3"/>
+  <text x="1050" y="234" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="600">Grup Raporunu Aç →</text>
+  <line x1="440" y1="280" x2="1140" y2="280" stroke="#efeff2"/>
+    <text x="452" y="308" fill="#1d1d1f" font-size="13.5" font-weight="500">Zeynep Arslan</text>
+    <text x="452" y="326" fill="#86868b" font-size="11.5">Canlı Bağlantı · 756 kayıt</text>
+    <rect x="1082" y="300" width="42" height="24" rx="12" fill="#16a34a"/>
+    <circle cx="1109" cy="312" r="10" fill="#ffffff"/><line x1="440" y1="342" x2="1140" y2="342" stroke="#efeff2"/>
+    <text x="452" y="370" fill="#1d1d1f" font-size="13.5" font-weight="500">Ahmet Kaya</text>
+    <text x="452" y="388" fill="#86868b" font-size="11.5">Canlı Bağlantı · 721 kayıt</text>
+    <rect x="1082" y="362" width="42" height="24" rx="12" fill="#d2d2d7"/>
+    <circle cx="1093" cy="374" r="10" fill="#ffffff"/><line x1="440" y1="404" x2="1140" y2="404" stroke="#efeff2"/>
+    <text x="452" y="432" fill="#1d1d1f" font-size="13.5" font-weight="500">Murat Demir</text>
+    <text x="452" y="450" fill="#86868b" font-size="11.5">Canlı Bağlantı · 516 kayıt</text>
+    <rect x="1082" y="424" width="42" height="24" rx="12" fill="#d2d2d7"/>
+    <circle cx="1093" cy="436" r="10" fill="#ffffff"/><line x1="440" y1="466" x2="1140" y2="466" stroke="#efeff2"/>
+    <text x="452" y="494" fill="#1d1d1f" font-size="13.5" font-weight="500">Selin Yılmaz</text>
+    <text x="452" y="512" fill="#86868b" font-size="11.5">Canlı Bağlantı · 376 kayıt</text>
+    <rect x="1082" y="486" width="42" height="24" rx="12" fill="#16a34a"/>
+    <circle cx="1109" cy="498" r="10" fill="#ffffff"/><line x1="440" y1="528" x2="1140" y2="528" stroke="#efeff2"/>
+    <text x="452" y="556" fill="#1d1d1f" font-size="13.5" font-weight="500">Emre Çelik</text>
+    <text x="452" y="574" fill="#86868b" font-size="11.5">Canlı Bağlantı · 370 kayıt</text>
+    <rect x="1082" y="548" width="42" height="24" rx="12" fill="#d2d2d7"/>
+    <circle cx="1093" cy="560" r="10" fill="#ffffff"/><line x1="440" y1="590" x2="1140" y2="590" stroke="#efeff2"/>
+    <text x="452" y="618" fill="#1d1d1f" font-size="13.5" font-weight="500">Deniz Koç</text>
+    <text x="452" y="636" fill="#86868b" font-size="11.5">Canlı Bağlantı · 337 kayıt</text>
+    <rect x="1082" y="610" width="42" height="24" rx="12" fill="#d2d2d7"/>
+    <circle cx="1093" cy="622" r="10" fill="#ffffff"/>
+</svg>
