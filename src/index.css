@@ -216,6 +216,7 @@ td,
   pointer-events: auto;
 }
 .interrupt-expand > div {
+  min-height: 0;
   overflow: hidden;
 }
 

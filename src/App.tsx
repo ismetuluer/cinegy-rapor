@@ -819,6 +819,17 @@ export default function App() {
               <Settings className="w-4 h-4 c-2" />
               <span>Ayarlar</span>
             </button>
+            <button
+              onClick={() => setScreen('home')}
+              data-tip="Sihirbazı atla ve doğrudan ana özet ekranına geç"
+              data-tip-pos="bottom"
+              data-tip-align="right"
+              className="lg-specular inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
+              style={{ background: 'var(--blue)' }}
+            >
+              <span>Özete Geç</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -870,6 +881,13 @@ export default function App() {
             >
               <FolderOpen className="w-4 h-4" />
               <span>Klasör Seç (Toplu)</span>
+            </button>
+            <button
+              onClick={() => setScreen('home')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium c-2 hover:c-1 cursor-pointer"
+            >
+              <span>Şimdilik Geç</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -2921,7 +2939,7 @@ export default function App() {
                     <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium c-1">
-                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.2.1'}
+                          Mevcut Sürüm: v{updateInfo?.current_version ?? '2.2.2'}
                         </div>
                         <div className="text-xs c-3">
                           {updateInfo?.has_update

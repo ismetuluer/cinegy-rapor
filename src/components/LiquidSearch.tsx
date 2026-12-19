@@ -312,7 +312,8 @@ export const LiquidSearch: React.FC<LiquidSearchProps> = ({
 
         {/* Seamless Downward Growth into Results inside the SAME Glass Surface */}
         <div className={`interrupt-expand ${resultsOpen ? 'open' : ''}`}>
-          <div className="border-t b-hair px-3 py-2.5 space-y-2 max-h-72 overflow-y-auto scroll-clean">
+          <div className="min-h-0 overflow-hidden">
+            <div className="border-t b-hair px-3 py-2.5 space-y-2 max-h-72 overflow-y-auto scroll-clean">
             {/* Answering Layer Filter Chips (only shown when >1 layer answered) */}
             {answeringLayers.length > 1 && !activeLayer && (
               <div className="flex items-center gap-1.5 flex-wrap pb-1">
@@ -394,6 +395,7 @@ export const LiquidSearch: React.FC<LiquidSearchProps> = ({
                 })}
               </div>
             )}
+            </div>
           </div>
         </div>
         </div>
